@@ -419,6 +419,7 @@ public class PlayerActivity extends Activity {
         ArrayList<Integer> groupIndexes = new ArrayList<>();
         ArrayList<Integer> trackIndexes = new ArrayList<>();
         ArrayList<Boolean> selectedStates = new ArrayList<>();
+        int selectedChoice = -1;
 
         labels.add("خاموش کردن زیرنویس");
         groupIndexes.add(-1);
@@ -445,6 +446,9 @@ public class PlayerActivity extends Activity {
                 groupIndexes.add(groupNumber);
                 trackIndexes.add(i);
                 selectedStates.add(group.isTrackSelected(i));
+                if (group.isTrackSelected(i)) {
+                    selectedChoice = labels.size() - 1;
+                }
             }
             groupNumber++;
         }
@@ -457,7 +461,7 @@ public class PlayerActivity extends Activity {
         String[] choices = labels.toArray(new String[0]);
         new AlertDialog.Builder(this)
                 .setTitle("انتخاب زیرنویس")
-                .setSingleChoiceItems(choices, -1, (dialog, which) -> {
+                .setSingleChoiceItems(choices, selectedChoice, (dialog, which) -> {
                     int groupIndex = groupIndexes.get(which);
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
