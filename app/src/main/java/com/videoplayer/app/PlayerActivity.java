@@ -6,6 +6,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.net.Uri;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.ContentResolver;
@@ -42,6 +44,12 @@ import androidx.media3.ui.SubtitleView;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class PlayerActivity extends Activity {
 
@@ -54,6 +62,19 @@ public class PlayerActivity extends Activity {
     private Uri currentVideoUri;
     private MediaItem.SubtitleConfiguration externalSubtitleConfiguration;
     private static final int REQUEST_SUBTITLE_FILE = 4102;
+    private static final int REQUEST_SUBTITLE_FOLDER = 4103;
+    private static final String SUBTITLE_FOLDER_PREFS = "subtitle_scan_folders";
+    private static final String SUBTITLE_FOLDER_SET = "tree_uris";
+
+    private final ExecutorService subtitleScanExecutor =
+            Executors.newSingleThreadExecutor();
+    private Uri pendingSubtitleVideoUri;
+    private String pendingSubtitleVideoTitle;
+    private long pendingSubtitlePosition;
+    private boolean pendingSubtitlePlay;
+    private int subtitleScanRequestId = 0;
+    private final ArrayList<SubtitleCandidate> discoveredSubtitleCandidates =
+            new ArrayList<>();
 
     private View playerControls;
 
@@ -150,6 +171,12 @@ public class PlayerActivity extends Activity {
         public void onPlaybackStateChanged(int state) {
             updateProgress();
             updatePlayPauseButton();
+            updateSubtitleButtonCount();
+        }
+
+        @Override
+        public void onTracksChanged(Tracks tracks) {
+            updateSubtitleButtonCount();
         }
     };
 
@@ -264,17 +291,9 @@ public class PlayerActivity extends Activity {
             player = new ExoPlayer.Builder(this).build();
 
             enableTextTracks();
-            player.setMediaItem(
-                    buildMediaItemForVideo(videoUri)
+            prepareVideoWithAutoSubtitles(
+                    videoUri, singleTitle, savedPosition, true
             );
-
-            player.prepare();
-
-            if (savedPosition > 0) {
-                player.seekTo(savedPosition);
-            }
-
-            player.play();
         }
 
         playerView.setPlayer(player);
@@ -287,6 +306,7 @@ public class PlayerActivity extends Activity {
 
         setupButtons();
         setupSubtitleButton();
+        updateSubtitleButtonCount();
 
         setupSeekBar();
 
@@ -415,6 +435,16 @@ public class PlayerActivity extends Activity {
             if (!screenLocked) showSubtitleOptions();
         });
         applySavedSubtitleStyle();
+        updateSubtitleButtonCount();
+    }
+
+    private void updateSubtitleButtonCount() {
+        if (subtitleButton == null || player == null) return;
+        int count = 0;
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() == C.TRACK_TYPE_TEXT) count += group.length;
+        }
+        subtitleButton.setText(count > 0 ? "زیرنویس‌ها · " + count : "زیرنویس");
     }
 
     private SharedPreferences subtitleStylePrefs() {
@@ -542,6 +572,11 @@ public class PlayerActivity extends Activity {
         trackIndexes.add(-2);
         selectedStates.add(false);
 
+        labels.add("افزودن پوشه برای اسکن خودکار");
+        groupIndexes.add(-4);
+        trackIndexes.add(-4);
+        selectedStates.add(false);
+
         labels.add("تنظیمات ظاهری زیرنویس");
         groupIndexes.add(-3);
         trackIndexes.add(-3);
@@ -559,7 +594,9 @@ public class PlayerActivity extends Activity {
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
 
-                    if (groupIndex == -3) {
+                    if (groupIndex == -4) {
+                        openSubtitleFolderPicker(null, null, 0, false);
+                    } else if (groupIndex == -3) {
                         showSubtitleSettings();
                     } else if (groupIndex == -2) {
                         openSubtitleFilePicker();
@@ -599,6 +636,16 @@ public class PlayerActivity extends Activity {
                 group.getMediaTrackGroup(), trackIndex
         );
 
+        Format selectedFormat = group.getTrackFormat(trackIndex);
+        String selectedLabel = selectedFormat.label;
+        for (SubtitleCandidate candidate : discoveredSubtitleCandidates) {
+            if (candidate.displayName.equals(selectedLabel)) {
+                getSubtitlePreferences().edit()
+                        .putString(getSubtitleKey(currentVideoUri) + "_selected_auto",
+                                candidate.uri.toString()).apply();
+                break;
+            }
+        }
         clearSavedExternalSubtitle(currentVideoUri);
         externalSubtitleConfiguration = null;
 
@@ -632,6 +679,43 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQUEST_SUBTITLE_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri treeUri = data.getData();
+                int flags = data.getFlags() &
+                        (Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                         Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                try {
+                    getContentResolver().takePersistableUriPermission(treeUri, flags);
+                    Set<String> savedTrees = new HashSet<>(
+                            getSharedPreferences(SUBTITLE_FOLDER_PREFS, MODE_PRIVATE)
+                                    .getStringSet(SUBTITLE_FOLDER_SET, new HashSet<>())
+                    );
+                    savedTrees.add(treeUri.toString());
+                    getSharedPreferences(SUBTITLE_FOLDER_PREFS, MODE_PRIVATE)
+                            .edit().putStringSet(SUBTITLE_FOLDER_SET, savedTrees).apply();
+                    showGestureInfo("پوشه اسکن زیرنویس ذخیره شد");
+                } catch (SecurityException e) {
+                    showGestureInfo("مجوز پوشه ذخیره نشد");
+                }
+            }
+
+            if (pendingSubtitleVideoUri != null && player != null) {
+                Uri pendingUri = pendingSubtitleVideoUri;
+                String pendingTitle = pendingSubtitleVideoTitle;
+                long pendingPosition = pendingSubtitlePosition;
+                boolean pendingPlay = pendingSubtitlePlay;
+                pendingSubtitleVideoUri = null;
+                prepareVideoWithAutoSubtitles(
+                        pendingUri, pendingTitle, pendingPosition, pendingPlay
+                );
+            } else {
+                updateSubtitleButtonCount();
+            }
+            return;
+        }
+
         if (requestCode != REQUEST_SUBTITLE_FILE ||
                 resultCode != RESULT_OK || data == null ||
                 data.getData() == null || player == null ||
@@ -718,35 +802,299 @@ public class PlayerActivity extends Activity {
                 .apply();
     }
 
-    private MediaItem buildMediaItemForVideo(Uri videoUri) {
+    private SharedPreferences subtitleFolderPreferences() {
+        return getSharedPreferences(SUBTITLE_FOLDER_PREFS, MODE_PRIVATE);
+    }
+
+    private Set<String> getSubtitleTreeUris() {
+        return new HashSet<>(subtitleFolderPreferences()
+                .getStringSet(SUBTITLE_FOLDER_SET, new HashSet<>()));
+    }
+
+    private void openSubtitleFolderPicker(
+            Uri videoUri, String title, long position, boolean playWhenReady) {
+        if (videoUri != null) {
+            pendingSubtitleVideoUri = videoUri;
+            pendingSubtitleVideoTitle = title;
+            pendingSubtitlePosition = position;
+            pendingSubtitlePlay = playWhenReady;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_SUBTITLE_FOLDER);
+    }
+
+    private void prepareVideoWithAutoSubtitles(
+            Uri videoUri, String title, long position, boolean playWhenReady) {
+        if (player == null || videoUri == null) return;
+
+        Set<String> trees = getSubtitleTreeUris();
+        if (trees.isEmpty()) {
+            openSubtitleFolderPicker(videoUri, title, position, playWhenReady);
+            return;
+        }
+
+        final int requestId = ++subtitleScanRequestId;
+        final String baseName = removeFileExtension(
+                title == null || title.trim().isEmpty()
+                        ? videoUri.getLastPathSegment() : title
+        );
+
+        subtitleScanExecutor.execute(() -> {
+            ArrayList<SubtitleCandidate> found = scanSubtitleTrees(trees, baseName);
+            runOnUiThread(() -> {
+                if (isFinishing() || player == null ||
+                        requestId != subtitleScanRequestId ||
+                        currentVideoUri == null ||
+                        !currentVideoUri.equals(videoUri)) return;
+
+                discoveredSubtitleCandidates.clear();
+                discoveredSubtitleCandidates.addAll(found);
+
+                MediaItem mediaItem = buildMediaItemForVideo(videoUri, found);
+                enableTextTracks();
+                player.setMediaItem(mediaItem, Math.max(0, position));
+                player.prepare();
+                player.setPlayWhenReady(playWhenReady);
+                updateSubtitleButtonCount();
+
+                if (found.size() > 1) {
+                    showGestureInfo("تعداد زیرنویس‌های پیدا شده: " + found.size());
+                } else if (found.size() == 1) {
+                    showGestureInfo("زیرنویس مرتبط به‌صورت خودکار فعال شد");
+                }
+            });
+        });
+    }
+
+    private ArrayList<SubtitleCandidate> scanSubtitleTrees(
+            Set<String> treeStrings, String videoBaseName) {
+        ArrayList<SubtitleCandidate> matches = new ArrayList<>();
+        HashSet<String> visited = new HashSet<>();
+        for (String treeString : treeStrings) {
+            try {
+                Uri treeUri = Uri.parse(treeString);
+                String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+                scanSubtitleDirectory(
+                        treeUri, rootId, videoBaseName, matches, visited, 0
+                );
+            } catch (Exception ignored) {
+                // A folder may have been moved or its permission revoked.
+            }
+        }
+
+        Collections.sort(matches, (a, b) -> {
+            int score = Integer.compare(b.matchScore, a.matchScore);
+            if (score != 0) return score;
+            return a.displayName.compareToIgnoreCase(b.displayName);
+        });
+
+        // Avoid duplicate document URIs if the user selected overlapping folders.
+        HashSet<String> unique = new HashSet<>();
+        ArrayList<SubtitleCandidate> result = new ArrayList<>();
+        for (SubtitleCandidate candidate : matches) {
+            if (unique.add(candidate.uri.toString())) result.add(candidate);
+        }
+        return result;
+    }
+
+    private void scanSubtitleDirectory(
+            Uri treeUri,
+            String parentDocumentId,
+            String videoBaseName,
+            ArrayList<SubtitleCandidate> matches,
+            HashSet<String> visited,
+            int depth) {
+        if (depth > 20 || !visited.add(parentDocumentId)) return;
+
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+                treeUri, parentDocumentId
+        );
+        String[] projection = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+
+        try (Cursor cursor = getContentResolver().query(
+                childrenUri, projection, null, null, null)) {
+            if (cursor == null) return;
+
+            int idColumn = cursor.getColumnIndex(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+            int nameColumn = cursor.getColumnIndex(
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+            int mimeColumn = cursor.getColumnIndex(
+                    DocumentsContract.Document.COLUMN_MIME_TYPE);
+
+            while (cursor.moveToNext()) {
+                String documentId = cursor.getString(idColumn);
+                String displayName = cursor.getString(nameColumn);
+                String mime = cursor.getString(mimeColumn);
+
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    scanSubtitleDirectory(
+                            treeUri, documentId, videoBaseName,
+                            matches, visited, depth + 1
+                    );
+                    continue;
+                }
+
+                if (displayName == null) continue;
+                String lowerName = displayName.toLowerCase(Locale.ROOT);
+                String extension = getFileExtension(lowerName);
+                String subtitleMime = mimeForSubtitleExtension(extension);
+                if (subtitleMime == null) continue;
+
+                String candidateBase = removeFileExtension(displayName);
+                String normalizedVideo = normalizeSubtitleName(videoBaseName);
+                String normalizedCandidate = normalizeSubtitleName(candidateBase);
+
+                int score = 0;
+                if (normalizedCandidate.equals(normalizedVideo)) {
+                    score = 100;
+                } else if (normalizedCandidate.startsWith(normalizedVideo + ".")) {
+                    score = 80;
+                } else {
+                    continue;
+                }
+
+                Uri documentUri = DocumentsContract.buildDocumentUriUsingTree(
+                        treeUri, documentId
+                );
+                String language = detectSubtitleLanguage(candidateBase, videoBaseName);
+                matches.add(new SubtitleCandidate(
+                        documentUri, displayName, subtitleMime, language, score
+                ));
+            }
+        } catch (Exception ignored) {
+            // Continue scanning other accessible folders.
+        }
+    }
+
+    private String normalizeSubtitleName(String value) {
+        if (value == null) return "";
+        return value.trim().toLowerCase(Locale.ROOT)
+                .replace('ي', 'ی')
+                .replace('ك', 'ک');
+    }
+
+    private String removeFileExtension(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    private String getFileExtension(String name) {
+        if (name == null) return "";
+        int dot = name.lastIndexOf('.');
+        return dot >= 0 ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
+    }
+
+    private String mimeForSubtitleExtension(String extension) {
+        if ("srt".equals(extension)) return "application/x-subrip";
+        if ("vtt".equals(extension)) return "text/vtt";
+        if ("ttml".equals(extension) || "xml".equals(extension)) {
+            return "application/ttml+xml";
+        }
+        if ("ass".equals(extension) || "ssa".equals(extension)) {
+            return "text/x-ssa";
+        }
+        return null;
+    }
+
+    private String detectSubtitleLanguage(String candidateBase, String videoBase) {
+        if (candidateBase == null || videoBase == null) return "und";
+        String suffix = candidateBase.length() > videoBase.length()
+                ? candidateBase.substring(videoBase.length()).replaceFirst("^\\.", "")
+                : "";
+        String token = suffix.toLowerCase(Locale.ROOT);
+        if (token.startsWith("fa") || token.startsWith("per")) return "fa";
+        if (token.startsWith("en")) return "en";
+        if (token.startsWith("ar")) return "ar";
+        if (token.startsWith("fr")) return "fr";
+        if (token.startsWith("de")) return "de";
+        if (token.startsWith("es")) return "es";
+        if (token.startsWith("ru")) return "ru";
+        return "und";
+    }
+
+    private MediaItem buildMediaItemForVideo(
+            Uri videoUri, ArrayList<SubtitleCandidate> autoCandidates) {
+        ArrayList<MediaItem.SubtitleConfiguration> configurations =
+                new ArrayList<>();
+
+        // Keep a previously selected manual subtitle available.
         SharedPreferences prefs = getSubtitlePreferences();
         String key = getSubtitleKey(videoUri);
         String savedUri = prefs.getString(key, null);
         String savedMime = prefs.getString(key + "_mime", null);
-
         if (savedUri != null && savedMime != null) {
             try {
-                Uri subtitleUri = Uri.parse(savedUri);
-                externalSubtitleConfiguration =
-                        new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+                Uri manualUri = Uri.parse(savedUri);
+                configurations.add(
+                        new MediaItem.SubtitleConfiguration.Builder(manualUri)
                                 .setMimeType(savedMime)
                                 .setLanguage("und")
-                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                                .build();
-
-                return new MediaItem.Builder()
-                        .setUri(videoUri)
-                        .setSubtitleConfigurations(
-                                Collections.singletonList(externalSubtitleConfiguration)
-                        )
-                        .build();
+                                .setLabel("زیرنویس انتخاب‌شده")
+                                .setSelectionFlags(autoCandidates.isEmpty()
+                                        ? C.SELECTION_FLAG_DEFAULT : 0)
+                                .build()
+                );
             } catch (RuntimeException ignored) {
                 clearSavedExternalSubtitle(videoUri);
             }
         }
 
-        externalSubtitleConfiguration = null;
-        return MediaItem.fromUri(videoUri);
+        String selectedUri = prefs.getString(key + "_selected_auto", null);
+        boolean selectedFound = false;
+        for (SubtitleCandidate candidate : autoCandidates) {
+            boolean selected = candidate.uri.toString().equals(selectedUri);
+            if (selected) selectedFound = true;
+            configurations.add(
+                    new MediaItem.SubtitleConfiguration.Builder(candidate.uri)
+                            .setMimeType(candidate.mimeType)
+                            .setLanguage(candidate.language)
+                            .setLabel(candidate.displayName)
+                            .setSelectionFlags(selected ||
+                                    (selectedUri == null && configurations.isEmpty())
+                                    ? C.SELECTION_FLAG_DEFAULT : 0)
+                            .build()
+            );
+        }
+
+        if (!selectedFound && selectedUri != null && !autoCandidates.isEmpty()) {
+            // The previously selected file may have been renamed or removed.
+            prefs.edit().remove(key + "_selected_auto").apply();
+        }
+
+        externalSubtitleConfiguration = configurations.isEmpty()
+                ? null : configurations.get(0);
+
+        if (configurations.isEmpty()) return MediaItem.fromUri(videoUri);
+        return new MediaItem.Builder()
+                .setUri(videoUri)
+                .setSubtitleConfigurations(configurations)
+                .build();
+    }
+
+    private static class SubtitleCandidate {
+        final Uri uri;
+        final String displayName;
+        final String mimeType;
+        final String language;
+        final int matchScore;
+
+        SubtitleCandidate(
+                Uri uri, String displayName, String mimeType,
+                String language, int matchScore) {
+            this.uri = uri;
+            this.displayName = displayName;
+            this.mimeType = mimeType;
+            this.language = language;
+            this.matchScore = matchScore;
+        }
     }
 
     private String getSubtitleMimeType(Uri uri) {
@@ -1302,12 +1650,13 @@ public class PlayerActivity extends Activity {
         long saved = preferences.getLong(historyKey, 0);
 
         enableTextTracks();
-        player.setMediaItem(buildMediaItemForVideo(uri));
-        player.prepare();
-
-        if (saved > 0) player.seekTo(saved);
-
-        player.play();
+        prepareVideoWithAutoSubtitles(
+                uri,
+                videoTitles != null && index < videoTitles.length
+                        ? videoTitles[index] : uri.getLastPathSegment(),
+                saved,
+                true
+        );
 
         updateVideoTitle(
                 videoTitles != null && index < videoTitles.length
@@ -1458,6 +1807,8 @@ public class PlayerActivity extends Activity {
         handler.removeCallbacks(progressRunnable);
         handler.removeCallbacks(hideControlsRunnable);
         handler.removeCallbacks(hideGestureInfoRunnable);
+        subtitleScanRequestId++;
+        subtitleScanExecutor.shutdownNow();
 
         if (playerView != null) {
             playerView.setPlayer(null);
