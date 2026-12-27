@@ -681,6 +681,7 @@ public class PlayerActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode == REQUEST_SUBTITLE_FOLDER) {
+            boolean folderGranted = false;
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
                 Uri treeUri = data.getData();
                 int flags = data.getFlags() &
@@ -695,6 +696,7 @@ public class PlayerActivity extends Activity {
                     savedTrees.add(treeUri.toString());
                     getSharedPreferences(SUBTITLE_FOLDER_PREFS, MODE_PRIVATE)
                             .edit().putStringSet(SUBTITLE_FOLDER_SET, savedTrees).apply();
+                    folderGranted = true;
                     showGestureInfo("پوشه اسکن زیرنویس ذخیره شد");
                 } catch (SecurityException e) {
                     showGestureInfo("مجوز پوشه ذخیره نشد");
@@ -707,8 +709,21 @@ public class PlayerActivity extends Activity {
                 long pendingPosition = pendingSubtitlePosition;
                 boolean pendingPlay = pendingSubtitlePlay;
                 pendingSubtitleVideoUri = null;
+                if (folderGranted) {
+                    prepareVideoWithAutoSubtitles(
+                            pendingUri, pendingTitle, pendingPosition, pendingPlay
+                    );
+                } else {
+                    prepareVideoWithoutAutoScan(
+                            pendingUri, pendingPosition, pendingPlay
+                    );
+                }
+            } else if (folderGranted && currentVideoUri != null && player != null) {
                 prepareVideoWithAutoSubtitles(
-                        pendingUri, pendingTitle, pendingPosition, pendingPlay
+                        currentVideoUri,
+                        videoTitleText == null ? null : videoTitleText.getText().toString(),
+                        player.getCurrentPosition(),
+                        player.getPlayWhenReady()
                 );
             } else {
                 updateSubtitleButtonCount();
@@ -825,6 +840,21 @@ public class PlayerActivity extends Activity {
         startActivityForResult(intent, REQUEST_SUBTITLE_FOLDER);
     }
 
+    private void prepareVideoWithoutAutoScan(
+            Uri videoUri, long position, boolean playWhenReady) {
+        if (player == null || videoUri == null) return;
+        subtitleScanRequestId++;
+        discoveredSubtitleCandidates.clear();
+        enableTextTracks();
+        player.setMediaItem(
+                buildMediaItemForVideo(videoUri, new ArrayList<>()),
+                Math.max(0, position)
+        );
+        player.prepare();
+        player.setPlayWhenReady(playWhenReady);
+        updateSubtitleButtonCount();
+    }
+
     private void prepareVideoWithAutoSubtitles(
             Uri videoUri, String title, long position, boolean playWhenReady) {
         if (player == null || videoUri == null) return;
@@ -871,9 +901,9 @@ public class PlayerActivity extends Activity {
     private ArrayList<SubtitleCandidate> scanSubtitleTrees(
             Set<String> treeStrings, String videoBaseName) {
         ArrayList<SubtitleCandidate> matches = new ArrayList<>();
-        HashSet<String> visited = new HashSet<>();
         for (String treeString : treeStrings) {
             try {
+                HashSet<String> visited = new HashSet<>();
                 Uri treeUri = Uri.parse(treeString);
                 String rootId = DocumentsContract.getTreeDocumentId(treeUri);
                 scanSubtitleDirectory(
@@ -884,9 +914,13 @@ public class PlayerActivity extends Activity {
             }
         }
 
+        final String preferredLanguage = Locale.getDefault().getLanguage();
         Collections.sort(matches, (a, b) -> {
             int score = Integer.compare(b.matchScore, a.matchScore);
             if (score != 0) return score;
+            int languageA = preferredLanguage.equals(a.language) ? 1 : 0;
+            int languageB = preferredLanguage.equals(b.language) ? 1 : 0;
+            if (languageA != languageB) return Integer.compare(languageB, languageA);
             return a.displayName.compareToIgnoreCase(b.displayName);
         });
 
@@ -1049,17 +1083,18 @@ public class PlayerActivity extends Activity {
 
         String selectedUri = prefs.getString(key + "_selected_auto", null);
         boolean selectedFound = false;
-        for (SubtitleCandidate candidate : autoCandidates) {
+        for (int i = 0; i < autoCandidates.size(); i++) {
+            SubtitleCandidate candidate = autoCandidates.get(i);
             boolean selected = candidate.uri.toString().equals(selectedUri);
             if (selected) selectedFound = true;
+            boolean makeDefault = selected ||
+                    (selectedUri == null && i == 0 && savedUri == null);
             configurations.add(
                     new MediaItem.SubtitleConfiguration.Builder(candidate.uri)
                             .setMimeType(candidate.mimeType)
                             .setLanguage(candidate.language)
                             .setLabel(candidate.displayName)
-                            .setSelectionFlags(selected ||
-                                    (selectedUri == null && configurations.isEmpty())
-                                    ? C.SELECTION_FLAG_DEFAULT : 0)
+                            .setSelectionFlags(makeDefault ? C.SELECTION_FLAG_DEFAULT : 0)
                             .build()
             );
         }
