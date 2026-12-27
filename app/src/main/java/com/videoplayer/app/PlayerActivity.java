@@ -239,8 +239,14 @@ public class PlayerActivity extends Activity {
             brightness = 0.5f;
         }
 
-        Uri videoUri =
-                getIntent().getParcelableExtra("video_uri");
+        Uri videoUri = null;
+        Object videoUriExtra = getIntent().getExtras() == null
+                ? null : getIntent().getExtras().get("video_uri");
+        if (videoUriExtra instanceof Uri) {
+            videoUri = (Uri) videoUriExtra;
+        } else if (videoUriExtra instanceof String) {
+            videoUri = Uri.parse((String) videoUriExtra);
+        }
 
         videoUris =
                 getIntent().getStringArrayExtra("video_list");
