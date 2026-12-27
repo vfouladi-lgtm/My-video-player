@@ -459,9 +459,10 @@ public class PlayerActivity extends Activity {
         selectedStates.add(false);
 
         String[] choices = labels.toArray(new String[0]);
+        final int checkedSelectedChoice = selectedChoice;
         new AlertDialog.Builder(this)
                 .setTitle("انتخاب زیرنویس")
-                .setSingleChoiceItems(choices, selectedChoice, (dialog, which) -> {
+                .setSingleChoiceItems(choices, checkedSelectedChoice, (dialog, which) -> {
                     int groupIndex = groupIndexes.get(which);
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
