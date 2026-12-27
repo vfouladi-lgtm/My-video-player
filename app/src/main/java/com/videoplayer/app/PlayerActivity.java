@@ -54,6 +54,7 @@ public class PlayerActivity extends Activity {
     private Uri currentVideoUri;
     private MediaItem.SubtitleConfiguration externalSubtitleConfiguration;
     private static final int REQUEST_SUBTITLE_FILE = 4102;
+    private static final int REQUEST_SUBTITLE_FOLDER = 4103;
     private boolean userSubtitleChoiceMade = false;
     private static final String SUBTITLE_PREFS = "subtitle_settings";
 
@@ -279,7 +280,7 @@ public class PlayerActivity extends Activity {
             player = new ExoPlayer.Builder(this).build();
 
             player.setMediaItem(
-                    MediaItem.fromUri(videoUri)
+                    buildMediaItemWithAutoSubtitle(videoUri)
             );
 
             player.prepare();
@@ -318,6 +319,7 @@ public class PlayerActivity extends Activity {
         handler.post(progressRunnable);
 
         showControls();
+        promptForSubtitleFolderOnce();
     }
 
     // ساخت نشانگر حرکتی
@@ -482,6 +484,11 @@ public class PlayerActivity extends Activity {
         trackIndexes.add(-3);
         selectedStates.add(false);
 
+        labels.add("انتخاب پوشه برای شناسایی خودکار");
+        groupIndexes.add(-4);
+        trackIndexes.add(-4);
+        selectedStates.add(false);
+
         String[] choices = labels.toArray(new String[0]);
         final int checkedSelectedChoice = selectedChoice;
         new AlertDialog.Builder(this)
@@ -491,7 +498,9 @@ public class PlayerActivity extends Activity {
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
 
-                    if (groupIndex == -3) {
+                    if (groupIndex == -4) {
+                        requestSubtitleFolder();
+                    } else if (groupIndex == -3) {
                         showSubtitleSettings();
                     } else if (groupIndex == -2) {
                         openSubtitleFilePicker();
@@ -571,6 +580,177 @@ public class PlayerActivity extends Activity {
                             .build()
             );
         }
+    }
+
+
+    // درخواست دسترسی یک‌باره به پوشه ویدئوها؛ Android بدون این مجوز
+    // اجازه جست‌وجوی فایل‌های SRT کنار ویدئو را نمی‌دهد.
+    private void promptForSubtitleFolderOnce() {
+        SharedPreferences prefs = getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE);
+        if (prefs.getString("folder_uri", null) != null
+                || prefs.getBoolean("folder_prompted", false)) return;
+
+        handler.postDelayed(() -> {
+            if (isFinishing()) return;
+            new AlertDialog.Builder(this)
+                    .setTitle("فعال‌سازی زیرنویس خودکار")
+                    .setMessage("برای پیدا کردن خودکار فایل زیرنویس کنار فیلم، یک‌بار پوشه‌ای را که ویدئوها و زیرنویس‌ها در آن قرار دارند انتخاب کنید.")
+                    .setPositiveButton("انتخاب پوشه", (d, w) -> requestSubtitleFolder())
+                    .setNegativeButton("فعلاً نه", (d, w) ->
+                            prefs.edit().putBoolean("folder_prompted", true).apply())
+                    .show();
+        }, 700);
+    }
+
+    private void requestSubtitleFolder() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_SUBTITLE_FOLDER);
+    }
+
+    private void reloadCurrentVideoWithAutoSubtitle() {
+        if (player == null || currentVideoUri == null) return;
+        long position = player.getCurrentPosition();
+        boolean wasPlaying = player.getPlayWhenReady();
+        externalSubtitleConfiguration = null;
+        userSubtitleChoiceMade = false;
+        player.setMediaItem(buildMediaItemWithAutoSubtitle(currentVideoUri), position);
+        player.prepare();
+        player.setPlayWhenReady(wasPlaying);
+    }
+
+    private MediaItem buildMediaItemWithAutoSubtitle(Uri videoUri) {
+        Uri subtitleUri = findMatchingSubtitle(videoUri);
+        if (subtitleUri == null) return MediaItem.fromUri(videoUri);
+
+        String mime = getSubtitleMimeType(subtitleUri);
+        if (mime == null) return MediaItem.fromUri(videoUri);
+
+        externalSubtitleConfiguration =
+                new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+                        .setMimeType(mime)
+                        .setLanguage(Locale.getDefault().getLanguage().isEmpty()
+                                ? "und" : Locale.getDefault().getLanguage())
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build();
+
+        return new MediaItem.Builder()
+                .setUri(videoUri)
+                .setSubtitleConfigurations(
+                        Collections.singletonList(externalSubtitleConfiguration)
+                )
+                .build();
+    }
+
+    // این نسخه پوشه انتخاب‌شده را می‌خواند؛ برای دقت، کاربر باید همان
+    // پوشه‌ای را انتخاب کند که فایل ویدئو و زیرنویس هم‌نام داخل آن است.
+    private Uri findMatchingSubtitle(Uri videoUri) {
+        String treeText = getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE)
+                .getString("folder_uri", null);
+        if (treeText == null) return null;
+
+        Uri treeUri = Uri.parse(treeText);
+        String videoName = getDisplayName(videoUri);
+        if (videoName == null) return null;
+
+        int dot = videoName.lastIndexOf('.');
+        String base = (dot > 0 ? videoName.substring(0, dot) : videoName)
+                .toLowerCase(Locale.ROOT);
+
+        ArrayList<Uri> exact = new ArrayList<>();
+        ArrayList<Uri> localized = new ArrayList<>();
+        ArrayList<Uri> english = new ArrayList<>();
+        ArrayList<Uri> other = new ArrayList<>();
+
+        try {
+            String treeDocumentId = android.provider.DocumentsContract
+                    .getTreeDocumentId(treeUri);
+            Uri childrenUri = android.provider.DocumentsContract
+                    .buildChildDocumentsUriUsingTree(treeUri, treeDocumentId);
+
+            String[] projection = {
+                    android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE
+            };
+
+            try (android.database.Cursor cursor = getContentResolver().query(
+                    childrenUri, projection, null, null, null)) {
+                if (cursor == null) return null;
+
+                int idColumn = cursor.getColumnIndex(
+                        android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                int nameColumn = cursor.getColumnIndex(
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                int mimeColumn = cursor.getColumnIndex(
+                        android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE);
+
+                while (cursor.moveToNext()) {
+                    if (idColumn < 0 || nameColumn < 0) continue;
+                    String documentName = cursor.getString(nameColumn);
+                    if (documentName == null || !isSubtitleFileName(documentName)) continue;
+
+                    String lower = documentName.toLowerCase(Locale.ROOT);
+                    String withoutExtension = lower.substring(0, lower.lastIndexOf('.'));
+                    if (!(withoutExtension.equals(base)
+                            || withoutExtension.startsWith(base + "."))) continue;
+
+                    String documentId = cursor.getString(idColumn);
+                    Uri candidate = android.provider.DocumentsContract
+                            .buildDocumentUriUsingTree(treeUri, documentId);
+
+                    if (withoutExtension.equals(base)) {
+                        exact.add(candidate);
+                    } else {
+                        String suffix = withoutExtension.substring(base.length() + 1);
+                        String deviceLanguage = Locale.getDefault().getLanguage()
+                                .toLowerCase(Locale.ROOT);
+                        if (!deviceLanguage.isEmpty()
+                                && (suffix.equals(deviceLanguage)
+                                || suffix.startsWith(deviceLanguage + "-")
+                                || suffix.startsWith(deviceLanguage + "_"))) {
+                            localized.add(candidate);
+                        } else if (suffix.equals("en") || suffix.startsWith("en-")
+                                || suffix.startsWith("en_")) {
+                            english.add(candidate);
+                        } else {
+                            other.add(candidate);
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            return null;
+        }
+
+        if (!exact.isEmpty()) return exact.get(0);
+        if (!localized.isEmpty()) return localized.get(0);
+        if (!english.isEmpty()) return english.get(0);
+        if (!other.isEmpty()) return other.get(0);
+        return null;
+    }
+
+    private String getDisplayName(Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(
+                        android.provider.OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) return cursor.getString(index);
+            }
+        } catch (Exception ignored) {
+        }
+        return uri.getLastPathSegment();
+    }
+
+    private boolean isSubtitleFileName(String name) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".srt") || lower.endsWith(".vtt")
+                || lower.endsWith(".ttml") || lower.endsWith(".xml")
+                || lower.endsWith(".ass") || lower.endsWith(".ssa");
     }
 
     private void applySavedSubtitleSettings() {
@@ -711,6 +891,26 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQUEST_SUBTITLE_FOLDER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri treeUri = data.getData();
+                try {
+                    int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    getContentResolver().takePersistableUriPermission(treeUri, flags);
+                    getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE).edit()
+                            .putString("folder_uri", treeUri.toString())
+                            .putBoolean("folder_prompted", true).apply();
+                    reloadCurrentVideoWithAutoSubtitle();
+                    showGestureInfo("پوشه زیرنویس ذخیره شد");
+                } catch (Exception e) {
+                    showGestureInfo("دسترسی پوشه ذخیره نشد");
+                }
+            }
+            return;
+        }
+
         if (requestCode != REQUEST_SUBTITLE_FILE ||
                 resultCode != RESULT_OK || data == null ||
                 data.getData() == null || player == null ||
@@ -1343,6 +1543,7 @@ public class PlayerActivity extends Activity {
         Uri uri = Uri.parse(videoUris[index]);
         currentVideoUri = uri;
         externalSubtitleConfiguration = null;
+        userSubtitleChoiceMade = false;
 
         historyKey = "position_" + uri.toString();
 
@@ -1351,7 +1552,7 @@ public class PlayerActivity extends Activity {
 
         long saved = preferences.getLong(historyKey, 0);
 
-        player.setMediaItem(MediaItem.fromUri(uri));
+        player.setMediaItem(buildMediaItemWithAutoSubtitle(uri));
         player.prepare();
 
         if (saved > 0) player.seekTo(saved);
