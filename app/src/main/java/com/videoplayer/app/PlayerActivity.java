@@ -261,7 +261,7 @@ public class PlayerActivity extends Activity {
             player = new ExoPlayer.Builder(this).build();
 
             player.setMediaItem(
-                    MediaItem.fromUri(videoUri)
+                    buildMediaItemForVideo(videoUri)
             );
 
             player.prepare();
@@ -486,6 +486,8 @@ public class PlayerActivity extends Activity {
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                         .build()
         );
+        clearSavedExternalSubtitle(currentVideoUri);
+        externalSubtitleConfiguration = null;
         showGestureInfo("زیرنویس خاموش شد");
     }
 
@@ -501,6 +503,9 @@ public class PlayerActivity extends Activity {
         TrackSelectionOverride override = new TrackSelectionOverride(
                 group.getMediaTrackGroup(), trackIndex
         );
+
+        clearSavedExternalSubtitle(currentVideoUri);
+        externalSubtitleConfiguration = null;
 
         player.setTrackSelectionParameters(
                 player.getTrackSelectionParameters().buildUpon()
@@ -561,6 +566,8 @@ public class PlayerActivity extends Activity {
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         .build();
 
+        saveExternalSubtitle(currentVideoUri, subtitleUri, mimeType);
+
         MediaItem mediaItem = new MediaItem.Builder()
                 .setUri(currentVideoUri)
                 .setSubtitleConfigurations(
@@ -572,6 +579,62 @@ public class PlayerActivity extends Activity {
         player.prepare();
         player.setPlayWhenReady(wasPlaying);
         showGestureInfo("زیرنویس بارگذاری شد");
+    }
+
+    // ذخیره و بازیابی زیرنویس خارجی برای هر ویدئو
+    private SharedPreferences getSubtitlePreferences() {
+        return getSharedPreferences("subtitle_history", MODE_PRIVATE);
+    }
+
+    private String getSubtitleKey(Uri videoUri) {
+        return "external_" + videoUri.toString();
+    }
+
+    private void saveExternalSubtitle(Uri videoUri, Uri subtitleUri, String mimeType) {
+        if (videoUri == null || subtitleUri == null || mimeType == null) return;
+        getSubtitlePreferences().edit()
+                .putString(getSubtitleKey(videoUri), subtitleUri.toString())
+                .putString(getSubtitleKey(videoUri) + "_mime", mimeType)
+                .apply();
+    }
+
+    private void clearSavedExternalSubtitle(Uri videoUri) {
+        if (videoUri == null) return;
+        getSubtitlePreferences().edit()
+                .remove(getSubtitleKey(videoUri))
+                .remove(getSubtitleKey(videoUri) + "_mime")
+                .apply();
+    }
+
+    private MediaItem buildMediaItemForVideo(Uri videoUri) {
+        SharedPreferences prefs = getSubtitlePreferences();
+        String key = getSubtitleKey(videoUri);
+        String savedUri = prefs.getString(key, null);
+        String savedMime = prefs.getString(key + "_mime", null);
+
+        if (savedUri != null && savedMime != null) {
+            try {
+                Uri subtitleUri = Uri.parse(savedUri);
+                externalSubtitleConfiguration =
+                        new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+                                .setMimeType(savedMime)
+                                .setLanguage("und")
+                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                .build();
+
+                return new MediaItem.Builder()
+                        .setUri(videoUri)
+                        .setSubtitleConfigurations(
+                                Collections.singletonList(externalSubtitleConfiguration)
+                        )
+                        .build();
+            } catch (RuntimeException ignored) {
+                clearSavedExternalSubtitle(videoUri);
+            }
+        }
+
+        externalSubtitleConfiguration = null;
+        return MediaItem.fromUri(videoUri);
     }
 
     private String getSubtitleMimeType(Uri uri) {
@@ -1126,7 +1189,7 @@ public class PlayerActivity extends Activity {
 
         long saved = preferences.getLong(historyKey, 0);
 
-        player.setMediaItem(MediaItem.fromUri(uri));
+        player.setMediaItem(buildMediaItemForVideo(uri));
         player.prepare();
 
         if (saved > 0) player.seekTo(saved);
