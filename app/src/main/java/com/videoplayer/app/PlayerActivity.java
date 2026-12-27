@@ -35,6 +35,9 @@ import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
+import androidx.media3.ui.CaptionStyleCompat;
+
+import android.graphics.Typeface;
 
 import java.util.Locale;
 import java.util.ArrayList;
@@ -51,6 +54,8 @@ public class PlayerActivity extends Activity {
     private Uri currentVideoUri;
     private MediaItem.SubtitleConfiguration externalSubtitleConfiguration;
     private static final int REQUEST_SUBTITLE_FILE = 4102;
+    private boolean userSubtitleChoiceMade = false;
+    private static final String SUBTITLE_PREFS = "subtitle_settings";
 
     private View playerControls;
 
@@ -148,6 +153,11 @@ public class PlayerActivity extends Activity {
             updateProgress();
             updatePlayPauseButton();
         }
+
+        @Override
+        public void onTracksChanged(Tracks tracks) {
+            autoSelectInternalSubtitle(tracks);
+        }
     };
 
     @Override
@@ -163,6 +173,7 @@ public class PlayerActivity extends Activity {
 
         if (subtitleView != null) {
             subtitleView.setVisibility(View.VISIBLE);
+            applySavedSubtitleSettings();
         }
 
         playerControls = findViewById(R.id.player_controls);
@@ -283,6 +294,7 @@ public class PlayerActivity extends Activity {
         playerView.setPlayer(player);
 
         player.addListener(playerListener);
+        autoSelectInternalSubtitle(player.getCurrentTracks());
 
         updateVideoTitle(singleTitle);
 
@@ -465,6 +477,11 @@ public class PlayerActivity extends Activity {
         trackIndexes.add(-2);
         selectedStates.add(false);
 
+        labels.add("تنظیمات نمایش زیرنویس");
+        groupIndexes.add(-3);
+        trackIndexes.add(-3);
+        selectedStates.add(false);
+
         String[] choices = labels.toArray(new String[0]);
         final int checkedSelectedChoice = selectedChoice;
         new AlertDialog.Builder(this)
@@ -474,7 +491,9 @@ public class PlayerActivity extends Activity {
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
 
-                    if (groupIndex == -2) {
+                    if (groupIndex == -3) {
+                        showSubtitleSettings();
+                    } else if (groupIndex == -2) {
                         openSubtitleFilePicker();
                     } else if (groupIndex == -1) {
                         disableSubtitles();
@@ -486,7 +505,160 @@ public class PlayerActivity extends Activity {
                 .show();
     }
 
+
+    // انتخاب خودکار ترک داخلی: زبان دستگاه، سپس انگلیسی و در نهایت اولین ترک
+    private void autoSelectInternalSubtitle(Tracks tracks) {
+        if (player == null || userSubtitleChoiceMade || tracks == null) return;
+
+        int preferredGroup = -1;
+        int preferredTrack = -1;
+        int englishGroup = -1;
+        int englishTrack = -1;
+        int firstGroup = -1;
+        int firstTrack = -1;
+        String deviceLanguage = Locale.getDefault().getLanguage();
+
+        for (int g = 0; g < tracks.getGroups().size(); g++) {
+            Tracks.Group group = tracks.getGroups().get(g);
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+
+            for (int t = 0; t < group.length; t++) {
+                if (group.isTrackSelected(t)) return;
+
+                if (firstGroup == -1) {
+                    firstGroup = g;
+                    firstTrack = t;
+                }
+
+                Format format = group.getTrackFormat(t);
+                String language = format.language == null
+                        ? "" : format.language.toLowerCase(Locale.ROOT);
+
+                if (!deviceLanguage.isEmpty()
+                        && (language.equals(deviceLanguage)
+                        || language.startsWith(deviceLanguage + "-")
+                        || language.startsWith(deviceLanguage + "_"))) {
+                    preferredGroup = g;
+                    preferredTrack = t;
+                    break;
+                }
+
+                if (language.equals("en") || language.startsWith("en-")
+                        || language.startsWith("en_")) {
+                    if (englishGroup == -1) {
+                        englishGroup = g;
+                        englishTrack = t;
+                    }
+                }
+            }
+            if (preferredGroup != -1) break;
+        }
+
+        int groupIndex = preferredGroup != -1 ? preferredGroup
+                : (englishGroup != -1 ? englishGroup : firstGroup);
+        int trackIndex = preferredGroup != -1 ? preferredTrack
+                : (englishGroup != -1 ? englishTrack : firstTrack);
+
+        if (groupIndex >= 0 && trackIndex >= 0) {
+            Tracks.Group group = tracks.getGroups().get(groupIndex);
+            TrackSelectionOverride override = new TrackSelectionOverride(
+                    group.getMediaTrackGroup(), trackIndex
+            );
+            player.setTrackSelectionParameters(
+                    player.getTrackSelectionParameters().buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .addOverride(override)
+                            .build()
+            );
+        }
+    }
+
+    private void applySavedSubtitleSettings() {
+        if (subtitleView == null) return;
+        SharedPreferences prefs = getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE);
+        float size = prefs.getFloat("size", 0.0533f);
+        float bottom = prefs.getFloat("bottom", 0.08f);
+        int foreground = prefs.getInt("foreground", Color.WHITE);
+        int background = prefs.getInt("background", 0x99000000);
+        int edge = prefs.getInt("edge", CaptionStyleCompat.EDGE_TYPE_OUTLINE);
+
+        subtitleView.setFractionalTextSize(size);
+        subtitleView.setBottomPaddingFraction(bottom);
+        subtitleView.setStyle(new CaptionStyleCompat(
+                foreground, background, Color.TRANSPARENT,
+                edge, Color.BLACK, Typeface.DEFAULT
+        ));
+    }
+
+    private void showSubtitleSettings() {
+        String[] options = {
+                "اندازه نوشته",
+                "رنگ نوشته",
+                "پس‌زمینه نوشته",
+                "موقعیت زیرنویس"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("تنظیمات زیرنویس")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) chooseSubtitleSize();
+                    else if (which == 1) chooseSubtitleColor();
+                    else if (which == 2) chooseSubtitleBackground();
+                    else chooseSubtitlePosition();
+                })
+                .setNegativeButton("بستن", null)
+                .show();
+    }
+
+    private void chooseSubtitleSize() {
+        String[] labels = {"خیلی کوچک", "کوچک", "معمولی", "بزرگ", "خیلی بزرگ"};
+        float[] values = {0.038f, 0.046f, 0.0533f, 0.065f, 0.078f};
+        new AlertDialog.Builder(this).setTitle("اندازه زیرنویس")
+                .setItems(labels, (d, which) -> {
+                    getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE).edit()
+                            .putFloat("size", values[which]).apply();
+                    applySavedSubtitleSettings();
+                    showSubtitleSettings();
+                }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void chooseSubtitleColor() {
+        String[] labels = {"سفید", "زرد", "فیروزه‌ای", "سبز"};
+        int[] colors = {Color.WHITE, Color.YELLOW, Color.CYAN, 0xFF80FF80};
+        new AlertDialog.Builder(this).setTitle("رنگ نوشته")
+                .setItems(labels, (d, which) -> {
+                    getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE).edit()
+                            .putInt("foreground", colors[which]).apply();
+                    applySavedSubtitleSettings();
+                    showSubtitleSettings();
+                }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void chooseSubtitleBackground() {
+        String[] labels = {"مشکی نیمه‌شفاف", "مشکی کم‌رنگ", "بدون پس‌زمینه"};
+        int[] colors = {0xCC000000, 0x66000000, Color.TRANSPARENT};
+        new AlertDialog.Builder(this).setTitle("پس‌زمینه زیرنویس")
+                .setItems(labels, (d, which) -> {
+                    getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE).edit()
+                            .putInt("background", colors[which]).apply();
+                    applySavedSubtitleSettings();
+                    showSubtitleSettings();
+                }).setNegativeButton("انصراف", null).show();
+    }
+
+    private void chooseSubtitlePosition() {
+        String[] labels = {"پایین صفحه", "کمی بالاتر", "وسط بخش پایینی"};
+        float[] values = {0.04f, 0.12f, 0.22f};
+        new AlertDialog.Builder(this).setTitle("موقعیت زیرنویس")
+                .setItems(labels, (d, which) -> {
+                    getSharedPreferences(SUBTITLE_PREFS, MODE_PRIVATE).edit()
+                            .putFloat("bottom", values[which]).apply();
+                    applySavedSubtitleSettings();
+                    showSubtitleSettings();
+                }).setNegativeButton("انصراف", null).show();
+    }
+
     private void disableSubtitles() {
+        userSubtitleChoiceMade = true;
         if (player == null) return;
         player.setTrackSelectionParameters(
                 player.getTrackSelectionParameters().buildUpon()
@@ -497,6 +669,7 @@ public class PlayerActivity extends Activity {
     }
 
     private void selectInternalSubtitle(int groupIndex, int trackIndex) {
+        userSubtitleChoiceMade = true;
         if (player == null) return;
         Tracks tracks = player.getCurrentTracks();
         if (groupIndex < 0 || groupIndex >= tracks.getGroups().size()) return;
@@ -543,6 +716,7 @@ public class PlayerActivity extends Activity {
                 data.getData() == null || player == null ||
                 currentVideoUri == null) return;
 
+        userSubtitleChoiceMade = true;
         Uri subtitleUri = data.getData();
         try {
             getContentResolver().takePersistableUriPermission(
