@@ -209,8 +209,15 @@ public class PlayerActivity extends Activity {
             brightness = 0.5f;
         }
 
-        Uri videoUri =
-                getIntent().getParcelableExtra("video_uri");
+        Object videoUriExtra = getIntent().hasExtra("video_uri")
+                ? getIntent().getExtras().get("video_uri") : null;
+
+        Uri videoUri = null;
+        if (videoUriExtra instanceof Uri) {
+            videoUri = (Uri) videoUriExtra;
+        } else if (videoUriExtra instanceof String) {
+            videoUri = Uri.parse((String) videoUriExtra);
+        }
 
         videoUris =
                 getIntent().getStringArrayExtra("video_list");
@@ -575,18 +582,62 @@ public class PlayerActivity extends Activity {
     }
 
     private String getSubtitleMimeType(Uri uri) {
-        String name = uri.getLastPathSegment();
-        if (name == null) name = uri.toString();
-        name = name.toLowerCase(Locale.ROOT);
+        String name = null;
 
-        if (name.endsWith(".srt")) return "application/x-subrip";
-        if (name.endsWith(".vtt")) return "text/vtt";
-        if (name.endsWith(".ttml") || name.endsWith(".xml")) {
+        // نام واقعی فایل را از DocumentProvider می‌خوانیم؛
+        // آخرین بخش URI همیشه نام فایل نیست.
+        try (android.database.Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int nameIndex = cursor.getColumnIndex(
+                        android.provider.OpenableColumns.DISPLAY_NAME
+                );
+                if (nameIndex >= 0) {
+                    name = cursor.getString(nameIndex);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (name == null || name.trim().isEmpty()) {
+            name = uri.getLastPathSegment();
+        }
+        if (name != null) {
+            name = name.toLowerCase(Locale.ROOT);
+
+            if (name.endsWith(".srt")) return "application/x-subrip";
+            if (name.endsWith(".vtt")) return "text/vtt";
+            if (name.endsWith(".ttml") || name.endsWith(".xml")) {
+                return "application/ttml+xml";
+            }
+            if (name.endsWith(".ass") || name.endsWith(".ssa")) {
+                return "text/x-ssa";
+            }
+        }
+
+        // اگر پسوند در دسترس نبود، MIME اعلام‌شده توسط ارائه‌دهنده را بررسی می‌کنیم.
+        String providerMime = getContentResolver().getType(uri);
+        if (providerMime == null) return null;
+
+        providerMime = providerMime.toLowerCase(Locale.ROOT);
+        if ("application/x-subrip".equals(providerMime)) {
+            return "application/x-subrip";
+        }
+        if ("text/vtt".equals(providerMime)) {
+            return "text/vtt";
+        }
+        if ("application/ttml+xml".equals(providerMime)) {
             return "application/ttml+xml";
         }
-        if (name.endsWith(".ass") || name.endsWith(".ssa")) {
+        if ("text/x-ssa".equals(providerMime)) {
             return "text/x-ssa";
         }
+
         return null;
     }
 
