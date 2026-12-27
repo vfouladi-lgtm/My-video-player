@@ -840,10 +840,40 @@ public class PlayerActivity extends Activity {
             pendingSubtitlePosition = position;
             pendingSubtitlePlay = playWhenReady;
         }
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        startActivityForResult(intent, REQUEST_SUBTITLE_FOLDER);
+
+        // Explain the scope before Android opens its folder picker.
+        new AlertDialog.Builder(this)
+                .setTitle("انتخاب پوشه‌های زیرنویس")
+                .setMessage(
+                        "پوشه‌ای را انتخاب کنید که فایل‌های زیرنویس این ویدئو " +
+                        "در آن قرار دارند؛ برای مثال پوشه‌ای داخل Downloads، " +
+                        "Movies یا پوشه مخصوص زیرنویس‌ها.\n\n" +
+                        "برنامه فقط فایل‌های زیرنویس موجود در پوشه انتخاب‌شده " +
+                        "و زیرپوشه‌های آن را جست‌وجو می‌کند. اگر زیرنویس‌ها در " +
+                        "چند محل هستند، می‌توانید هر پوشه را جداگانه اضافه کنید.\n\n" +
+                        "به دلیل محدودیت‌های اندروید ممکن است انتخاب ریشه اصلی " +
+                        "حافظه یا خود پوشه Downloads در بعضی دستگاه‌ها ممکن نباشد؛ " +
+                        "در این صورت یک پوشه داخل آن را انتخاب کنید."
+                )
+                .setPositiveButton("انتخاب پوشه", (dialog, which) -> {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(intent, REQUEST_SUBTITLE_FOLDER);
+                })
+                .setNegativeButton("فعلاً نه", (dialog, which) -> {
+                    if (pendingSubtitleVideoUri != null && player != null) {
+                        Uri pendingUri = pendingSubtitleVideoUri;
+                        long pendingPosition = pendingSubtitlePosition;
+                        boolean pendingPlay = pendingSubtitlePlay;
+                        pendingSubtitleVideoUri = null;
+                        pendingSubtitleVideoTitle = null;
+                        prepareVideoWithoutAutoScan(
+                                pendingUri, pendingPosition, pendingPlay
+                        );
+                    }
+                })
+                .show();
     }
 
     private void prepareVideoWithoutAutoScan(
