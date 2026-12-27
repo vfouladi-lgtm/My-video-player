@@ -7,6 +7,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.net.Uri;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import android.content.ContentResolver;
+import android.content.pm.PackageManager;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.media.AudioManager;
@@ -22,6 +25,11 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -29,6 +37,8 @@ import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
 
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Collections;
 
 public class PlayerActivity extends Activity {
 
@@ -37,6 +47,10 @@ public class PlayerActivity extends Activity {
 
     // زیرساخت نمایش زیرنویس
     private SubtitleView subtitleView;
+    private TextView subtitleButton;
+    private Uri currentVideoUri;
+    private MediaItem.SubtitleConfiguration externalSubtitleConfiguration;
+    private static final int REQUEST_SUBTITLE_FILE = 4102;
 
     private View playerControls;
 
@@ -168,6 +182,8 @@ public class PlayerActivity extends Activity {
         playbackSettingsButton =
                 findViewById(R.id.playback_settings_button);
 
+        subtitleButton = findViewById(R.id.subtitle_button);
+
         seekBar =
                 findViewById(R.id.player_seekbar);
 
@@ -221,6 +237,7 @@ public class PlayerActivity extends Activity {
             return;
         }
 
+        currentVideoUri = videoUri;
         historyKey = "position_" + videoUri.toString();
 
         SharedPreferences preferences =
@@ -265,6 +282,7 @@ public class PlayerActivity extends Activity {
         updateNavigationButtons();
 
         setupButtons();
+        setupSubtitleButton();
 
         setupSeekBar();
 
@@ -383,6 +401,188 @@ public class PlayerActivity extends Activity {
                 showPlaybackSpeedDialog();
             }
         });
+    }
+
+    // مدیریت زیرنویس‌ها: ترک‌های داخلی و فایل خارجی
+
+    private void setupSubtitleButton() {
+        if (subtitleButton == null) return;
+        subtitleButton.setOnClickListener(v -> {
+            if (!screenLocked) showSubtitleOptions();
+        });
+    }
+
+    private void showSubtitleOptions() {
+        if (player == null) return;
+
+        ArrayList<String> labels = new ArrayList<>();
+        ArrayList<Integer> groupIndexes = new ArrayList<>();
+        ArrayList<Integer> trackIndexes = new ArrayList<>();
+        ArrayList<Boolean> selectedStates = new ArrayList<>();
+
+        labels.add("خاموش کردن زیرنویس");
+        groupIndexes.add(-1);
+        trackIndexes.add(-1);
+        selectedStates.add(false);
+
+        Tracks tracks = player.getCurrentTracks();
+        int groupNumber = 0;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) {
+                groupNumber++;
+                continue;
+            }
+            for (int i = 0; i < group.length; i++) {
+                Format format = group.getTrackFormat(i);
+                String language = format.language == null ? "" : format.language;
+                String name = format.label;
+                if (name == null || name.trim().isEmpty()) {
+                    name = language.isEmpty() ? "زیرنویس " + (i + 1) : language;
+                } else if (!language.isEmpty()) {
+                    name += " (" + language + ")";
+                }
+                labels.add(name);
+                groupIndexes.add(groupNumber);
+                trackIndexes.add(i);
+                selectedStates.add(group.isTrackSelected(i));
+            }
+            groupNumber++;
+        }
+
+        labels.add("باز کردن فایل زیرنویس از دستگاه");
+        groupIndexes.add(-2);
+        trackIndexes.add(-2);
+        selectedStates.add(false);
+
+        String[] choices = labels.toArray(new String[0]);
+        new AlertDialog.Builder(this)
+                .setTitle("انتخاب زیرنویس")
+                .setSingleChoiceItems(choices, -1, (dialog, which) -> {
+                    int groupIndex = groupIndexes.get(which);
+                    int trackIndex = trackIndexes.get(which);
+                    dialog.dismiss();
+
+                    if (groupIndex == -2) {
+                        openSubtitleFilePicker();
+                    } else if (groupIndex == -1) {
+                        disableSubtitles();
+                    } else {
+                        selectInternalSubtitle(groupIndex, trackIndex);
+                    }
+                })
+                .setNegativeButton("بستن", null)
+                .show();
+    }
+
+    private void disableSubtitles() {
+        if (player == null) return;
+        player.setTrackSelectionParameters(
+                player.getTrackSelectionParameters().buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+        );
+        showGestureInfo("زیرنویس خاموش شد");
+    }
+
+    private void selectInternalSubtitle(int groupIndex, int trackIndex) {
+        if (player == null) return;
+        Tracks tracks = player.getCurrentTracks();
+        if (groupIndex < 0 || groupIndex >= tracks.getGroups().size()) return;
+
+        Tracks.Group group = tracks.getGroups().get(groupIndex);
+        if (group.getType() != C.TRACK_TYPE_TEXT ||
+                trackIndex < 0 || trackIndex >= group.length) return;
+
+        TrackSelectionOverride override = new TrackSelectionOverride(
+                group.getMediaTrackGroup(), trackIndex
+        );
+
+        player.setTrackSelectionParameters(
+                player.getTrackSelectionParameters().buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .addOverride(override)
+                        .build()
+        );
+        showGestureInfo("زیرنویس انتخاب شد");
+    }
+
+    private void openSubtitleFilePicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                "application/x-subrip",
+                "text/plain",
+                "text/vtt",
+                "application/ttml+xml",
+                "text/x-ssa",
+                "application/octet-stream"
+        });
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(intent, REQUEST_SUBTITLE_FILE);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_SUBTITLE_FILE ||
+                resultCode != RESULT_OK || data == null ||
+                data.getData() == null || player == null ||
+                currentVideoUri == null) return;
+
+        Uri subtitleUri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(
+                    subtitleUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            );
+        } catch (SecurityException ignored) {
+            // Some document providers grant only temporary access.
+        }
+
+        String mimeType = getSubtitleMimeType(subtitleUri);
+        if (mimeType == null) {
+            showGestureInfo("فرمت زیرنویس پشتیبانی نمی‌شود");
+            return;
+        }
+
+        long resumePosition = player.getCurrentPosition();
+        boolean wasPlaying = player.getPlayWhenReady();
+
+        externalSubtitleConfiguration =
+                new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+                        .setMimeType(mimeType)
+                        .setLanguage("und")
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build();
+
+        MediaItem mediaItem = new MediaItem.Builder()
+                .setUri(currentVideoUri)
+                .setSubtitleConfigurations(
+                        Collections.singletonList(externalSubtitleConfiguration)
+                )
+                .build();
+
+        player.setMediaItem(mediaItem, resumePosition);
+        player.prepare();
+        player.setPlayWhenReady(wasPlaying);
+        showGestureInfo("زیرنویس بارگذاری شد");
+    }
+
+    private String getSubtitleMimeType(Uri uri) {
+        String name = uri.getLastPathSegment();
+        if (name == null) name = uri.toString();
+        name = name.toLowerCase(Locale.ROOT);
+
+        if (name.endsWith(".srt")) return "application/x-subrip";
+        if (name.endsWith(".vtt")) return "text/vtt";
+        if (name.endsWith(".ttml") || name.endsWith(".xml")) {
+            return "application/ttml+xml";
+        }
+        if (name.endsWith(".ass") || name.endsWith(".ssa")) {
+            return "text/x-ssa";
+        }
+        return null;
     }
 
     // تنظیم سرعت پخش
@@ -911,6 +1111,8 @@ public class PlayerActivity extends Activity {
         currentIndex = index;
 
         Uri uri = Uri.parse(videoUris[index]);
+        currentVideoUri = uri;
+        externalSubtitleConfiguration = null;
 
         historyKey = "position_" + uri.toString();
 
