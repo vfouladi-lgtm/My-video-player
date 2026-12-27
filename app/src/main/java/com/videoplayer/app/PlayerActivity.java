@@ -21,6 +21,9 @@ import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.LinearLayout;
+import android.widget.Button;
+import androidx.media3.ui.CaptionStyleCompat;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 
@@ -410,6 +413,86 @@ public class PlayerActivity extends Activity {
         subtitleButton.setOnClickListener(v -> {
             if (!screenLocked) showSubtitleOptions();
         });
+        applySavedSubtitleStyle();
+    }
+
+    private SharedPreferences subtitleStylePrefs() {
+        return getSharedPreferences("subtitle_style", MODE_PRIVATE);
+    }
+
+    private void applySavedSubtitleStyle() {
+        if (subtitleView == null) return;
+        SharedPreferences p = subtitleStylePrefs();
+        int color = p.getInt("text_color", Color.WHITE);
+        float size = p.getFloat("text_size", 0.060f);
+        float bottom = p.getFloat("bottom_padding", 0.08f);
+        subtitleView.setApplyEmbeddedStyles(false);
+        subtitleView.setApplyEmbeddedFontSizes(false);
+        subtitleView.setStyle(new CaptionStyleCompat(color, Color.TRANSPARENT,
+                Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                Color.BLACK, null));
+        subtitleView.setFractionalTextSize(size);
+        subtitleView.setBottomPaddingFraction(bottom);
+    }
+
+    private void showSubtitleSettings() {
+        if (subtitleView == null) return;
+        SharedPreferences p = subtitleStylePrefs();
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int) (18 * getResources().getDisplayMetrics().density);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView sizeLabel = new TextView(this);
+        sizeLabel.setText("اندازه زیرنویس");
+        root.addView(sizeLabel);
+        SeekBar sizeBar = new SeekBar(this);
+        sizeBar.setMax(75);
+        sizeBar.setProgress(Math.max(0, Math.min(75,
+                Math.round((p.getFloat("text_size", 0.060f) - 0.025f) / 0.001f))));
+        root.addView(sizeBar);
+
+        TextView positionLabel = new TextView(this);
+        positionLabel.setText("موقعیت زیرنویس");
+        root.addView(positionLabel);
+        SeekBar positionBar = new SeekBar(this);
+        positionBar.setMax(30);
+        positionBar.setProgress(Math.max(0, Math.min(30,
+                Math.round(p.getFloat("bottom_padding", 0.08f) * 100))));
+        root.addView(positionBar);
+
+        int[] colors = {Color.WHITE, Color.YELLOW, Color.CYAN, 0xFFFF80AB, Color.GREEN};
+        String[] names = {"سفید", "زرد", "فیروزه‌ای", "صورتی", "سبز"};
+        int savedColor = p.getInt("text_color", Color.WHITE);
+        int initial = 0;
+        for (int i = 0; i < colors.length; i++) if (colors[i] == savedColor) initial = i;
+        final int[] chosen = {colors[initial]};
+        Button colorButton = new Button(this);
+        colorButton.setText("رنگ متن: " + names[initial]);
+        colorButton.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle("رنگ زیرنویس")
+                .setSingleChoiceItems(names, 0, (dialog, which) -> {
+                    chosen[0] = colors[which];
+                    colorButton.setText("رنگ متن: " + names[which]);
+                    dialog.dismiss();
+                }).show());
+        root.addView(colorButton);
+
+        new AlertDialog.Builder(this)
+                .setTitle("تنظیمات زیرنویس")
+                .setView(root)
+                .setNegativeButton("انصراف", null)
+                .setNeutralButton("بازنشانی", (dialog, which) -> {
+                    subtitleStylePrefs().edit().clear().apply();
+                    applySavedSubtitleStyle();
+                })
+                .setPositiveButton("ذخیره", (dialog, which) -> {
+                    subtitleStylePrefs().edit()
+                            .putFloat("text_size", 0.025f + sizeBar.getProgress() * 0.001f)
+                            .putFloat("bottom_padding", positionBar.getProgress() / 100f)
+                            .putInt("text_color", chosen[0]).apply();
+                    applySavedSubtitleStyle();
+                }).show();
     }
 
     private void showSubtitleOptions() {
@@ -458,6 +541,11 @@ public class PlayerActivity extends Activity {
         trackIndexes.add(-2);
         selectedStates.add(false);
 
+        labels.add("تنظیمات ظاهری زیرنویس");
+        groupIndexes.add(-3);
+        trackIndexes.add(-3);
+        selectedStates.add(false);
+
         String[] choices = labels.toArray(new String[0]);
         final int checkedSelectedChoice = selectedChoice;
         new AlertDialog.Builder(this)
@@ -467,7 +555,9 @@ public class PlayerActivity extends Activity {
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
 
-                    if (groupIndex == -2) {
+                    if (groupIndex == -3) {
+                        showSubtitleSettings();
+                    } else if (groupIndex == -2) {
                         openSubtitleFilePicker();
                     } else if (groupIndex == -1) {
                         disableSubtitles();
