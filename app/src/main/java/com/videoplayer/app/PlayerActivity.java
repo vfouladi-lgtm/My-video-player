@@ -263,6 +263,7 @@ public class PlayerActivity extends Activity {
 
             player = new ExoPlayer.Builder(this).build();
 
+            enableTextTracks();
             player.setMediaItem(
                     buildMediaItemForVideo(videoUri)
             );
@@ -546,11 +547,14 @@ public class PlayerActivity extends Activity {
         trackIndexes.add(-3);
         selectedStates.add(false);
 
+        if (selectedChoice >= 0) {
+            labels.set(selectedChoice, "✓ " + labels.get(selectedChoice));
+        }
+
         String[] choices = labels.toArray(new String[0]);
-        final int checkedSelectedChoice = selectedChoice;
         new AlertDialog.Builder(this)
                 .setTitle("انتخاب زیرنویس")
-                .setSingleChoiceItems(choices, checkedSelectedChoice, (dialog, which) -> {
+                .setItems(choices, (dialog, which) -> {
                     int groupIndex = groupIndexes.get(which);
                     int trackIndex = trackIndexes.get(which);
                     dialog.dismiss();
@@ -573,6 +577,7 @@ public class PlayerActivity extends Activity {
         if (player == null) return;
         player.setTrackSelectionParameters(
                 player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                         .build()
         );
@@ -599,6 +604,7 @@ public class PlayerActivity extends Activity {
 
         player.setTrackSelectionParameters(
                 player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .addOverride(override)
                         .build()
@@ -653,10 +659,14 @@ public class PlayerActivity extends Activity {
                 new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
                         .setMimeType(mimeType)
                         .setLanguage("und")
+                        .setLabel(subtitleUri.getLastPathSegment())
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         .build();
 
         saveExternalSubtitle(currentVideoUri, subtitleUri, mimeType);
+
+        // اگر قبلاً زیرنویس خاموش شده باشد، پیش از آماده‌سازی ویدئو دوباره فعالش کن.
+        enableTextTracks();
 
         MediaItem mediaItem = new MediaItem.Builder()
                 .setUri(currentVideoUri)
@@ -665,10 +675,22 @@ public class PlayerActivity extends Activity {
                 )
                 .build();
 
+        enableTextTracks();
         player.setMediaItem(mediaItem, resumePosition);
         player.prepare();
         player.setPlayWhenReady(wasPlaying);
         showGestureInfo("زیرنویس بارگذاری شد");
+    }
+
+    // فعال‌سازی دوباره ترک‌های متنی و پاک‌کردن انتخاب قبلیِ ناسازگار
+    private void enableTextTracks() {
+        if (player == null) return;
+        player.setTrackSelectionParameters(
+                player.getTrackSelectionParameters().buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .build()
+        );
     }
 
     // ذخیره و بازیابی زیرنویس خارجی برای هر ویدئو
@@ -1279,6 +1301,7 @@ public class PlayerActivity extends Activity {
 
         long saved = preferences.getLong(historyKey, 0);
 
+        enableTextTracks();
         player.setMediaItem(buildMediaItemForVideo(uri));
         player.prepare();
 
