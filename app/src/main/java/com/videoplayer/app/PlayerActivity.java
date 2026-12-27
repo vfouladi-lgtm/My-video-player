@@ -916,11 +916,11 @@ public class PlayerActivity extends Activity {
 
         final String preferredLanguage = Locale.getDefault().getLanguage();
         Collections.sort(matches, (a, b) -> {
-            int score = Integer.compare(b.matchScore, a.matchScore);
-            if (score != 0) return score;
             int languageA = preferredLanguage.equals(a.language) ? 1 : 0;
             int languageB = preferredLanguage.equals(b.language) ? 1 : 0;
             if (languageA != languageB) return Integer.compare(languageB, languageA);
+            int score = Integer.compare(b.matchScore, a.matchScore);
+            if (score != 0) return score;
             return a.displayName.compareToIgnoreCase(b.displayName);
         });
 
@@ -1083,12 +1083,16 @@ public class PlayerActivity extends Activity {
 
         String selectedUri = prefs.getString(key + "_selected_auto", null);
         boolean selectedFound = false;
+        for (SubtitleCandidate candidate : autoCandidates) {
+            if (candidate.uri.toString().equals(selectedUri)) {
+                selectedFound = true;
+                break;
+            }
+        }
         for (int i = 0; i < autoCandidates.size(); i++) {
             SubtitleCandidate candidate = autoCandidates.get(i);
             boolean selected = candidate.uri.toString().equals(selectedUri);
-            if (selected) selectedFound = true;
-            boolean makeDefault = selected ||
-                    (selectedUri == null && i == 0 && savedUri == null);
+            boolean makeDefault = selected || (!selectedFound && i == 0);
             configurations.add(
                     new MediaItem.SubtitleConfiguration.Builder(candidate.uri)
                             .setMimeType(candidate.mimeType)
