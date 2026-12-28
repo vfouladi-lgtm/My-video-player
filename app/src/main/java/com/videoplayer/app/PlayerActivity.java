@@ -1035,7 +1035,9 @@ public class PlayerActivity extends Activity {
                 int score = 0;
                 if (normalizedCandidate.equals(normalizedVideo)) {
                     score = 100;
-                } else if (normalizedCandidate.startsWith(normalizedVideo + ".")) {
+                } else if (normalizedCandidate.startsWith(normalizedVideo + ".") ||
+                        normalizedCandidate.startsWith(normalizedVideo + "_") ||
+                        normalizedCandidate.startsWith(normalizedVideo + "-")) {
                     score = 80;
                 } else {
                     continue;
