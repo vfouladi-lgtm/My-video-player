@@ -72,7 +72,7 @@ public class PlayerActivity extends Activity {
     private String pendingSubtitleVideoTitle;
     private long pendingSubtitlePosition;
     private boolean pendingSubtitlePlay;
-    private int subtitleScanRequestId = 0;
+    private volatile int subtitleScanRequestId = 0;
     private final ArrayList<SubtitleCandidate> discoveredSubtitleCandidates =
             new ArrayList<>();
 
@@ -908,7 +908,7 @@ public class PlayerActivity extends Activity {
         );
 
         subtitleScanExecutor.execute(() -> {
-            ArrayList<SubtitleCandidate> found = scanSubtitleTrees(trees, baseName);
+            ArrayList<SubtitleCandidate> found = scanSubtitleTrees(trees, baseName, requestId);
             runOnUiThread(() -> {
                 if (isFinishing() || player == null ||
                         requestId != subtitleScanRequestId ||
@@ -934,16 +934,21 @@ public class PlayerActivity extends Activity {
         });
     }
 
+    private static final int MAX_SUBTITLE_SCAN_DEPTH = 32;
+    private static final int MAX_SUBTITLE_SCAN_RESULTS = 300;
+
     private ArrayList<SubtitleCandidate> scanSubtitleTrees(
-            Set<String> treeStrings, String videoBaseName) {
+            Set<String> treeStrings, String videoBaseName, int requestId) {
         ArrayList<SubtitleCandidate> matches = new ArrayList<>();
         for (String treeString : treeStrings) {
+            if (requestId != subtitleScanRequestId ||
+                    matches.size() >= MAX_SUBTITLE_SCAN_RESULTS) break;
             try {
                 HashSet<String> visited = new HashSet<>();
                 Uri treeUri = Uri.parse(treeString);
                 String rootId = DocumentsContract.getTreeDocumentId(treeUri);
                 scanSubtitleDirectory(
-                        treeUri, rootId, videoBaseName, matches, visited, 0
+                        treeUri, rootId, videoBaseName, matches, visited, 0, requestId
                 );
             } catch (Exception ignored) {
                 // A folder may have been moved or its permission revoked.
@@ -975,8 +980,12 @@ public class PlayerActivity extends Activity {
             String videoBaseName,
             ArrayList<SubtitleCandidate> matches,
             HashSet<String> visited,
-            int depth) {
-        if (depth > 20 || !visited.add(parentDocumentId)) return;
+            int depth,
+            int requestId) {
+        if (requestId != subtitleScanRequestId ||
+                depth > MAX_SUBTITLE_SCAN_DEPTH ||
+                matches.size() >= MAX_SUBTITLE_SCAN_RESULTS ||
+                !visited.add(parentDocumentId)) return;
 
         Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
                 treeUri, parentDocumentId
@@ -999,6 +1008,8 @@ public class PlayerActivity extends Activity {
                     DocumentsContract.Document.COLUMN_MIME_TYPE);
 
             while (cursor.moveToNext()) {
+                if (requestId != subtitleScanRequestId ||
+                        matches.size() >= MAX_SUBTITLE_SCAN_RESULTS) return;
                 String documentId = cursor.getString(idColumn);
                 String displayName = cursor.getString(nameColumn);
                 String mime = cursor.getString(mimeColumn);
@@ -1006,7 +1017,7 @@ public class PlayerActivity extends Activity {
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     scanSubtitleDirectory(
                             treeUri, documentId, videoBaseName,
-                            matches, visited, depth + 1
+                            matches, visited, depth + 1, requestId
                     );
                     continue;
                 }
@@ -1077,16 +1088,28 @@ public class PlayerActivity extends Activity {
     private String detectSubtitleLanguage(String candidateBase, String videoBase) {
         if (candidateBase == null || videoBase == null) return "und";
         String suffix = candidateBase.length() > videoBase.length()
-                ? candidateBase.substring(videoBase.length()).replaceFirst("^\\.", "")
+                ? candidateBase.substring(videoBase.length())
                 : "";
-        String token = suffix.toLowerCase(Locale.ROOT);
-        if (token.startsWith("fa") || token.startsWith("per")) return "fa";
-        if (token.startsWith("en")) return "en";
-        if (token.startsWith("ar")) return "ar";
-        if (token.startsWith("fr")) return "fr";
-        if (token.startsWith("de")) return "de";
-        if (token.startsWith("es")) return "es";
-        if (token.startsWith("ru")) return "ru";
+        String[] tokens = suffix.toLowerCase(Locale.ROOT)
+                .replace('-', '.').replace('_', '.').split("\\.");
+        for (String raw : tokens) {
+            String token = raw.trim();
+            if ("fa".equals(token) || "fas".equals(token) ||
+                    "per".equals(token) || "farsi".equals(token) ||
+                    "persian".equals(token)) return "fa";
+            if ("en".equals(token) || "eng".equals(token) ||
+                    "english".equals(token)) return "en";
+            if ("ar".equals(token) || "ara".equals(token) ||
+                    "arabic".equals(token)) return "ar";
+            if ("fr".equals(token) || "fra".equals(token) ||
+                    "fre".equals(token) || "french".equals(token)) return "fr";
+            if ("de".equals(token) || "deu".equals(token) ||
+                    "ger".equals(token) || "german".equals(token)) return "de";
+            if ("es".equals(token) || "spa".equals(token) ||
+                    "spanish".equals(token)) return "es";
+            if ("ru".equals(token) || "rus".equals(token) ||
+                    "russian".equals(token)) return "ru";
+        }
         return "und";
     }
 
