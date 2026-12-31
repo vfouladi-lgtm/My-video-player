@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.ContentResolver;
@@ -25,7 +26,6 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.LinearLayout;
 import android.widget.Button;
-import androidx.media3.ui.CaptionStyleCompat;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 
@@ -440,7 +440,6 @@ public class PlayerActivity extends Activity {
         subtitleButton.setOnClickListener(v -> {
             if (!screenLocked) showSubtitleOptions();
         });
-        applySavedSubtitleStyle();
         updateSubtitleButtonCount();
     }
 
@@ -448,91 +447,16 @@ public class PlayerActivity extends Activity {
         if (subtitleButton == null || player == null) return;
         int count = 0;
         for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
-            if (group.getType() == C.TRACK_TYPE_TEXT) count += group.length;
+            if (group.getType() == C.TRACK_TYPE_TEXT) {
+                for (int i = 0; i < group.length; i++) {
+                    if (group.isTrackSupported(i)) count++;
+                }
+            }
         }
         subtitleButton.setText(count > 0 ? "زیرنویس‌ها · " + count : "زیرنویس");
     }
 
-    private SharedPreferences subtitleStylePrefs() {
-        return getSharedPreferences("subtitle_style", MODE_PRIVATE);
-    }
-
-    private void applySavedSubtitleStyle() {
-        if (subtitleView == null) return;
-        SharedPreferences p = subtitleStylePrefs();
-        int color = p.getInt("text_color", Color.WHITE);
-        float size = p.getFloat("text_size", 0.060f);
-        float bottom = p.getFloat("bottom_padding", 0.08f);
-        subtitleView.setApplyEmbeddedStyles(false);
-        subtitleView.setApplyEmbeddedFontSizes(false);
-        subtitleView.setStyle(new CaptionStyleCompat(color, Color.TRANSPARENT,
-                Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                Color.BLACK, null));
-        subtitleView.setFractionalTextSize(size);
-        subtitleView.setBottomPaddingFraction(bottom);
-    }
-
-    private void showSubtitleSettings() {
-        if (subtitleView == null) return;
-        SharedPreferences p = subtitleStylePrefs();
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (18 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
-
-        TextView sizeLabel = new TextView(this);
-        sizeLabel.setText("اندازه زیرنویس");
-        root.addView(sizeLabel);
-        SeekBar sizeBar = new SeekBar(this);
-        sizeBar.setMax(75);
-        sizeBar.setProgress(Math.max(0, Math.min(75,
-                Math.round((p.getFloat("text_size", 0.060f) - 0.025f) / 0.001f))));
-        root.addView(sizeBar);
-
-        TextView positionLabel = new TextView(this);
-        positionLabel.setText("موقعیت زیرنویس");
-        root.addView(positionLabel);
-        SeekBar positionBar = new SeekBar(this);
-        positionBar.setMax(30);
-        positionBar.setProgress(Math.max(0, Math.min(30,
-                Math.round(p.getFloat("bottom_padding", 0.08f) * 100))));
-        root.addView(positionBar);
-
-        int[] colors = {Color.WHITE, Color.YELLOW, Color.CYAN, 0xFFFF80AB, Color.GREEN};
-        String[] names = {"سفید", "زرد", "فیروزه‌ای", "صورتی", "سبز"};
-        int savedColor = p.getInt("text_color", Color.WHITE);
-        int initial = 0;
-        for (int i = 0; i < colors.length; i++) if (colors[i] == savedColor) initial = i;
-        final int[] chosen = {colors[initial]};
-        Button colorButton = new Button(this);
-        colorButton.setText("رنگ متن: " + names[initial]);
-        colorButton.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("رنگ زیرنویس")
-                .setSingleChoiceItems(names, 0, (dialog, which) -> {
-                    chosen[0] = colors[which];
-                    colorButton.setText("رنگ متن: " + names[which]);
-                    dialog.dismiss();
-                }).show());
-        root.addView(colorButton);
-
-        new AlertDialog.Builder(this)
-                .setTitle("تنظیمات زیرنویس")
-                .setView(root)
-                .setNegativeButton("انصراف", null)
-                .setNeutralButton("بازنشانی", (dialog, which) -> {
-                    subtitleStylePrefs().edit().clear().apply();
-                    applySavedSubtitleStyle();
-                })
-                .setPositiveButton("ذخیره", (dialog, which) -> {
-                    subtitleStylePrefs().edit()
-                            .putFloat("text_size", 0.025f + sizeBar.getProgress() * 0.001f)
-                            .putFloat("bottom_padding", positionBar.getProgress() / 100f)
-                            .putInt("text_color", chosen[0]).apply();
-                    applySavedSubtitleStyle();
-                }).show();
-    }
-
-    private void showSubtitleOptions() {
+remove subtitle settings    private void showSubtitleOptions() {
         if (player == null) return;
 
         ArrayList<String> labels = new ArrayList<>();
@@ -554,6 +478,7 @@ public class PlayerActivity extends Activity {
                 continue;
             }
             for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
                 Format format = group.getTrackFormat(i);
                 String language = format.language == null ? "" : format.language;
                 String name = format.label;
@@ -583,12 +508,7 @@ public class PlayerActivity extends Activity {
         trackIndexes.add(-4);
         selectedStates.add(false);
 
-        labels.add("تنظیمات ظاهری زیرنویس");
-        groupIndexes.add(-3);
-        trackIndexes.add(-3);
-        selectedStates.add(false);
-
-        if (selectedChoice >= 0) {
+remove style menu        if (selectedChoice >= 0) {
             labels.set(selectedChoice, "✓ " + labels.get(selectedChoice));
         }
 
@@ -602,9 +522,7 @@ public class PlayerActivity extends Activity {
 
                     if (groupIndex == -4) {
                         openSubtitleFolderPicker(null, null, 0, false);
-                    } else if (groupIndex == -3) {
-                        showSubtitleSettings();
-                    } else if (groupIndex == -2) {
+remove style branch                    } else if (groupIndex == -2) {
                         openSubtitleFilePicker();
                     } else if (groupIndex == -1) {
                         disableSubtitles();
@@ -636,7 +554,8 @@ public class PlayerActivity extends Activity {
 
         Tracks.Group group = tracks.getGroups().get(groupIndex);
         if (group.getType() != C.TRACK_TYPE_TEXT ||
-                trackIndex < 0 || trackIndex >= group.length) return;
+                trackIndex < 0 || trackIndex >= group.length ||
+                !group.isTrackSupported(trackIndex)) return;
 
         TrackSelectionOverride override = new TrackSelectionOverride(
                 group.getMediaTrackGroup(), trackIndex
@@ -744,9 +663,14 @@ public class PlayerActivity extends Activity {
 
         Uri subtitleUri = data.getData();
         try {
-            getContentResolver().takePersistableUriPermission(
-                    subtitleUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-            );
+            int grantedFlags = data.getFlags() &
+                    (Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            if ((grantedFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                getContentResolver().takePersistableUriPermission(
+                        subtitleUri, grantedFlags
+                );
+            }
         } catch (SecurityException ignored) {
             // Some document providers grant only temporary access.
         }
@@ -764,11 +688,14 @@ public class PlayerActivity extends Activity {
                 new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
                         .setMimeType(mimeType)
                         .setLanguage("und")
-                        .setLabel(subtitleUri.getLastPathSegment())
+                        .setLabel(getSubtitleDisplayName(subtitleUri))
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                         .build();
 
         saveExternalSubtitle(currentVideoUri, subtitleUri, mimeType);
+        getSubtitlePreferences().edit()
+                .remove(getSubtitleKey(currentVideoUri) + "_selected_auto")
+                .apply();
 
         // اگر قبلاً زیرنویس خاموش شده باشد، پیش از آماده‌سازی ویدئو دوباره فعالش کن.
         enableTextTracks();
@@ -929,6 +856,8 @@ public class PlayerActivity extends Activity {
                     showGestureInfo("تعداد زیرنویس‌های پیدا شده: " + found.size());
                 } else if (found.size() == 1) {
                     showGestureInfo("زیرنویس مرتبط به‌صورت خودکار فعال شد");
+                } else {
+                    showGestureInfo("زیرنویس مرتبطی پیدا نشد");
                 }
             });
         });
@@ -1006,6 +935,7 @@ public class PlayerActivity extends Activity {
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME);
             int mimeColumn = cursor.getColumnIndex(
                     DocumentsContract.Document.COLUMN_MIME_TYPE);
+            if (idColumn < 0 || nameColumn < 0 || mimeColumn < 0) return;
 
             while (cursor.moveToNext()) {
                 if (requestId != subtitleScanRequestId ||
@@ -1125,7 +1055,8 @@ public class PlayerActivity extends Activity {
         String key = getSubtitleKey(videoUri);
         String savedUri = prefs.getString(key, null);
         String savedMime = prefs.getString(key + "_mime", null);
-        if (savedUri != null && savedMime != null) {
+        boolean hasSavedManualSubtitle = savedUri != null && savedMime != null;
+        if (hasSavedManualSubtitle) {
             try {
                 Uri manualUri = Uri.parse(savedUri);
                 configurations.add(
@@ -1133,11 +1064,11 @@ public class PlayerActivity extends Activity {
                                 .setMimeType(savedMime)
                                 .setLanguage("und")
                                 .setLabel("زیرنویس انتخاب‌شده")
-                                .setSelectionFlags(autoCandidates.isEmpty()
-                                        ? C.SELECTION_FLAG_DEFAULT : 0)
+                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                                 .build()
                 );
             } catch (RuntimeException ignored) {
+                hasSavedManualSubtitle = false;
                 clearSavedExternalSubtitle(videoUri);
             }
         }
@@ -1153,7 +1084,8 @@ public class PlayerActivity extends Activity {
         for (int i = 0; i < autoCandidates.size(); i++) {
             SubtitleCandidate candidate = autoCandidates.get(i);
             boolean selected = candidate.uri.toString().equals(selectedUri);
-            boolean makeDefault = selected || (!selectedFound && i == 0);
+            boolean makeDefault = !hasSavedManualSubtitle &&
+                    (selected || (!selectedFound && i == 0));
             configurations.add(
                     new MediaItem.SubtitleConfiguration.Builder(candidate.uri)
                             .setMimeType(candidate.mimeType)
@@ -1197,19 +1129,36 @@ public class PlayerActivity extends Activity {
         }
     }
 
-    private String getSubtitleMimeType(Uri uri) {
-        String name = uri.getLastPathSegment();
-        if (name == null) name = uri.toString();
-        name = name.toLowerCase(Locale.ROOT);
+    private String getSubtitleDisplayName(Uri uri) {
+        if (uri == null) return "زیرنویس";
+        String displayName = null;
+        try (Cursor cursor = getContentResolver().query(
+                uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) displayName = cursor.getString(column);
+            }
+        } catch (Exception ignored) { }
+        if (displayName == null || displayName.trim().isEmpty()) {
+            displayName = uri.getLastPathSegment();
+        }
+        return displayName == null ? "زیرنویس" : displayName;
+    }
 
-        if (name.endsWith(".srt")) return "application/x-subrip";
-        if (name.endsWith(".vtt")) return "text/vtt";
-        if (name.endsWith(".ttml") || name.endsWith(".xml")) {
-            return "application/ttml+xml";
-        }
-        if (name.endsWith(".ass") || name.endsWith(".ssa")) {
-            return "text/x-ssa";
-        }
+    private String getSubtitleMimeType(Uri uri) {
+        String extension = getFileExtension(getSubtitleDisplayName(uri).toLowerCase(Locale.ROOT));
+        String byExtension = mimeForSubtitleExtension(extension);
+        if (byExtension != null) return byExtension;
+
+        String providerMime = getContentResolver().getType(uri);
+        if (providerMime == null) return null;
+        if ("application/x-subrip".equalsIgnoreCase(providerMime) ||
+                "text/srt".equalsIgnoreCase(providerMime)) return "application/x-subrip";
+        if ("text/vtt".equalsIgnoreCase(providerMime)) return "text/vtt";
+        if ("application/ttml+xml".equalsIgnoreCase(providerMime) ||
+                "application/xml".equalsIgnoreCase(providerMime)) return "application/ttml+xml";
+        if ("text/x-ssa".equalsIgnoreCase(providerMime) ||
+                "text/ssa".equalsIgnoreCase(providerMime)) return "text/x-ssa";
         return null;
     }
 
