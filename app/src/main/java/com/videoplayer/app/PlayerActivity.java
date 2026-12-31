@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.DocumentsContract;
@@ -295,6 +296,12 @@ public class PlayerActivity extends Activity {
         } else {
 
             player = new ExoPlayer.Builder(this).build();
+            player.setTrackSelectionParameters(
+                    player.getTrackSelectionParameters().buildUpon()
+                            .setPreferredTextLanguages(
+                                    Locale.getDefault().toLanguageTag())
+                            .build()
+            );
 
             enableTextTracks();
             prepareVideoWithAutoSubtitles(
@@ -613,6 +620,9 @@ remove style branch                    } else if (groupIndex == -2) {
                         (Intent.FLAG_GRANT_READ_URI_PERMISSION |
                          Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 try {
+                    if ((flags & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0) {
+                        throw new SecurityException("Read permission was not granted");
+                    }
                     getContentResolver().takePersistableUriPermission(treeUri, flags);
                     Set<String> savedTrees = new HashSet<>(
                             getSharedPreferences(SUBTITLE_FOLDER_PREFS, MODE_PRIVATE)
@@ -623,7 +633,7 @@ remove style branch                    } else if (groupIndex == -2) {
                             .edit().putStringSet(SUBTITLE_FOLDER_SET, savedTrees).apply();
                     folderGranted = true;
                     showGestureInfo("پوشه اسکن زیرنویس ذخیره شد");
-                } catch (SecurityException e) {
+                } catch (RuntimeException e) {
                     showGestureInfo("مجوز پوشه ذخیره نشد");
                 }
             }
@@ -1020,27 +1030,30 @@ remove style branch                    } else if (groupIndex == -2) {
     private String detectSubtitleLanguage(String candidateBase, String videoBase) {
         if (candidateBase == null || videoBase == null) return "und";
         String suffix = candidateBase.length() > videoBase.length()
-                ? candidateBase.substring(videoBase.length())
-                : "";
+                ? candidateBase.substring(videoBase.length()) : "";
         String[] tokens = suffix.toLowerCase(Locale.ROOT)
                 .replace('-', '.').replace('_', '.').split("\\.");
         for (String raw : tokens) {
             String token = raw.trim();
-            if ("fa".equals(token) || "fas".equals(token) ||
-                    "per".equals(token) || "farsi".equals(token) ||
-                    "persian".equals(token)) return "fa";
-            if ("en".equals(token) || "eng".equals(token) ||
-                    "english".equals(token)) return "en";
-            if ("ar".equals(token) || "ara".equals(token) ||
-                    "arabic".equals(token)) return "ar";
-            if ("fr".equals(token) || "fra".equals(token) ||
-                    "fre".equals(token) || "french".equals(token)) return "fr";
-            if ("de".equals(token) || "deu".equals(token) ||
-                    "ger".equals(token) || "german".equals(token)) return "de";
-            if ("es".equals(token) || "spa".equals(token) ||
-                    "spanish".equals(token)) return "es";
-            if ("ru".equals(token) || "rus".equals(token) ||
-                    "russian".equals(token)) return "ru";
+            if ("farsi".equals(token) || "persian".equals(token)) return "fa";
+            if ("english".equals(token)) return "en";
+            if ("arabic".equals(token)) return "ar";
+            if ("french".equals(token)) return "fr";
+            if ("german".equals(token)) return "de";
+            if ("spanish".equals(token)) return "es";
+            if ("russian".equals(token)) return "ru";
+            if (token.length() == 2) {
+                for (String isoLanguage : Locale.getISOLanguages()) {
+                    if (isoLanguage.equals(token)) return token;
+                }
+            }
+            if ("eng".equals(token)) return "en";
+            if ("fas".equals(token) || "per".equals(token)) return "fa";
+            if ("ara".equals(token)) return "ar";
+            if ("fra".equals(token) || "fre".equals(token)) return "fr";
+            if ("deu".equals(token) || "ger".equals(token)) return "de";
+            if ("spa".equals(token)) return "es";
+            if ("rus".equals(token)) return "ru";
         }
         return "und";
     }
@@ -1059,6 +1072,12 @@ remove style branch                    } else if (groupIndex == -2) {
         if (hasSavedManualSubtitle) {
             try {
                 Uri manualUri = Uri.parse(savedUri);
+                try (ParcelFileDescriptor descriptor =
+                             getContentResolver().openFileDescriptor(manualUri, "r")) {
+                    if (descriptor == null) {
+                        throw new IllegalStateException("Subtitle is unavailable");
+                    }
+                }
                 configurations.add(
                         new MediaItem.SubtitleConfiguration.Builder(manualUri)
                                 .setMimeType(savedMime)
