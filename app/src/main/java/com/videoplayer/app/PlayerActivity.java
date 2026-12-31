@@ -463,7 +463,7 @@ public class PlayerActivity extends Activity {
         subtitleButton.setText(count > 0 ? "زیرنویس‌ها · " + count : "زیرنویس");
     }
 
-remove subtitle settings    private void showSubtitleOptions() {
+    private void showSubtitleOptions() {
         if (player == null) return;
 
         ArrayList<String> labels = new ArrayList<>();
@@ -515,7 +515,7 @@ remove subtitle settings    private void showSubtitleOptions() {
         trackIndexes.add(-4);
         selectedStates.add(false);
 
-remove style menu        if (selectedChoice >= 0) {
+        if (selectedChoice >= 0) {
             labels.set(selectedChoice, "✓ " + labels.get(selectedChoice));
         }
 
@@ -529,7 +529,7 @@ remove style menu        if (selectedChoice >= 0) {
 
                     if (groupIndex == -4) {
                         openSubtitleFolderPicker(null, null, 0, false);
-remove style branch                    } else if (groupIndex == -2) {
+                    } else if (groupIndex == -2) {
                         openSubtitleFilePicker();
                     } else if (groupIndex == -1) {
                         disableSubtitles();
