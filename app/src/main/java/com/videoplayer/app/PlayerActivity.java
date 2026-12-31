@@ -681,7 +681,7 @@ remove style branch                    } else if (groupIndex == -2) {
                         subtitleUri, grantedFlags
                 );
             }
-        } catch (SecurityException ignored) {
+        } catch (RuntimeException ignored) {
             // Some document providers grant only temporary access.
         }
 
