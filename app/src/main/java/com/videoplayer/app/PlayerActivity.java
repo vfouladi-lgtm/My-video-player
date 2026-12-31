@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
 
+import java.io.IOException;
 import java.util.Locale;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1086,7 +1087,7 @@ public class PlayerActivity extends Activity {
                                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                                 .build()
                 );
-            } catch (RuntimeException ignored) {
+            } catch (IOException | RuntimeException ignored) {
                 hasSavedManualSubtitle = false;
                 clearSavedExternalSubtitle(videoUri);
             }
