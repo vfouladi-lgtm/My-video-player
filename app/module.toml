@@ -44,7 +44,7 @@ java = ["src/test/java", "src/test/kotlin"]
 resources = ["src/test/resources"]
 
 [dependencies]
-implementation = ["androidx.media3:media3-exoplayer:1.10.0", "androidx.media3:media3-ui:1.10.0"]
+implementation = ["androidx.media3:media3-exoplayer:1.9.0", "androidx.media3:media3-ui:1.9.0"]
 
 [android]
 namespace = "com.videoplayer.app"
