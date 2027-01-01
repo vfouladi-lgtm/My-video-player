@@ -38,6 +38,56 @@
 
         <LinearLayout
             android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <TextView
+                android:id="@+id/subtitle_delay_back"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="عقب ۰٫۵"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="نمایش زودتر زیرنویس به اندازه نیم ثانیه" />
+
+            <TextView
+                android:id="@+id/subtitle_delay_text"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="تأخیر: 0.0 ثانیه"
+                android:textColor="#DDDDDD"
+                android:textSize="11sp"
+                android:maxLines="1" />
+
+            <TextView
+                android:id="@+id/subtitle_delay_forward"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="جلو ۰٫۵"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:background="@android:color/transparent"
+                android:clickable="true"
+                android:focusable="true"
+                android:contentDescription="نمایش دیرتر زیرنویس به اندازه نیم ثانیه" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
