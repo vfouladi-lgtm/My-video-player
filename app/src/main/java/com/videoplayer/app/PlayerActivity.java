@@ -40,7 +40,6 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
-import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.SubtitleView;
 
 import java.io.IOException;
@@ -195,10 +194,6 @@ public class PlayerActivity extends Activity {
         setContentView(R.layout.activity_player);
 
         playerView = findViewById(R.id.player_view);
-        playerView.setUseController(false);
-        playerView.setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING);
-        playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
-        playerView.setKeepContentOnPlayerReset(true);
 
         // دریافت نمایشگر زیرنویس داخلی Media3
         subtitleView = playerView.getSubtitleView();
