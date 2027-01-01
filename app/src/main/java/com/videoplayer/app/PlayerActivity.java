@@ -61,6 +61,11 @@ public class PlayerActivity extends Activity {
     // زیرساخت نمایش زیرنویس
     private SubtitleView subtitleView;
     private TextView subtitleButton;
+    private TextView subtitleDelayText;
+    private TextView subtitleDelayBackButton;
+    private TextView subtitleDelayForwardButton;
+    private static final long SUBTITLE_DELAY_STEP_MS = 500L;
+    private static final long MAX_SUBTITLE_DELAY_MS = 30000L;
     private Uri currentVideoUri;
     private MediaItem.SubtitleConfiguration externalSubtitleConfiguration;
     private static final int REQUEST_SUBTITLE_FILE = 4102;
@@ -215,6 +220,9 @@ public class PlayerActivity extends Activity {
                 findViewById(R.id.playback_settings_button);
 
         subtitleButton = findViewById(R.id.subtitle_button);
+        subtitleDelayText = findViewById(R.id.subtitle_delay_text);
+        subtitleDelayBackButton = findViewById(R.id.subtitle_delay_back);
+        subtitleDelayForwardButton = findViewById(R.id.subtitle_delay_forward);
 
         seekBar =
                 findViewById(R.id.player_seekbar);
@@ -320,6 +328,7 @@ public class PlayerActivity extends Activity {
 
         setupButtons();
         setupSubtitleButton();
+        setupSubtitleDelayControls();
         updateSubtitleButtonCount();
 
         setupSeekBar();
@@ -451,6 +460,78 @@ public class PlayerActivity extends Activity {
         updateSubtitleButtonCount();
     }
 
+    private void setupSubtitleDelayControls() {
+        if (subtitleDelayBackButton != null) {
+            subtitleDelayBackButton.setOnClickListener(v -> {
+                if (!screenLocked) {
+                    adjustSubtitleDelay(-SUBTITLE_DELAY_STEP_MS);
+                    showControls();
+                }
+            });
+        }
+        if (subtitleDelayForwardButton != null) {
+            subtitleDelayForwardButton.setOnClickListener(v -> {
+                if (!screenLocked) {
+                    adjustSubtitleDelay(SUBTITLE_DELAY_STEP_MS);
+                    showControls();
+                }
+            });
+        }
+        updateSubtitleDelayText();
+    }
+
+    private long getSubtitleDelayMs(Uri videoUri) {
+        if (videoUri == null) return 0L;
+        return getSubtitlePreferences().getLong(
+                getSubtitleKey(videoUri) + "_delay_ms", 0L
+        );
+    }
+
+    private void updateSubtitleDelayText() {
+        if (subtitleDelayText == null) return;
+        long delayMs = getSubtitleDelayMs(currentVideoUri);
+        String value = String.format(Locale.US, "%+.1f", delayMs / 1000.0);
+        if (delayMs == 0L) value = "0.0";
+        subtitleDelayText.setText("تأخیر: " + value + " ثانیه");
+    }
+
+    private void adjustSubtitleDelay(long changeMs) {
+        if (player == null || currentVideoUri == null) return;
+
+        if (externalSubtitleConfiguration == null) {
+            showGestureInfo("تنظیم زمان برای زیرنویس‌های خارجی است");
+            return;
+        }
+
+        long currentDelay = getSubtitleDelayMs(currentVideoUri);
+        long newDelay = Math.max(
+                -MAX_SUBTITLE_DELAY_MS,
+                Math.min(MAX_SUBTITLE_DELAY_MS, currentDelay + changeMs)
+        );
+
+        if (newDelay == currentDelay) {
+            showGestureInfo("حداکثر محدوده تنظیم تأخیر");
+            return;
+        }
+
+        getSubtitlePreferences().edit()
+                .putLong(getSubtitleKey(currentVideoUri) + "_delay_ms", newDelay)
+                .apply();
+
+        MediaItem updatedItem = buildMediaItemForVideo(
+                currentVideoUri, discoveredSubtitleCandidates
+        );
+        int currentItemIndex = player.getCurrentMediaItemIndex();
+        if (currentItemIndex != C.INDEX_UNSET) {
+            player.replaceMediaItem(currentItemIndex, updatedItem);
+        }
+
+        updateSubtitleDelayText();
+        String value = String.format(Locale.US, "%+.1f", newDelay / 1000.0);
+        if (newDelay == 0L) value = "0.0";
+        showGestureInfo("تأخیر زیرنویس: " + value + " ثانیه");
+    }
+
     private void updateSubtitleButtonCount() {
         if (subtitleButton == null || player == null) return;
         int count = 0;
@@ -571,16 +652,23 @@ public class PlayerActivity extends Activity {
 
         Format selectedFormat = group.getTrackFormat(trackIndex);
         String selectedLabel = selectedFormat.label;
+        boolean selectedAutoSubtitle = false;
         for (SubtitleCandidate candidate : discoveredSubtitleCandidates) {
             if (candidate.displayName.equals(selectedLabel)) {
                 getSubtitlePreferences().edit()
                         .putString(getSubtitleKey(currentVideoUri) + "_selected_auto",
                                 candidate.uri.toString()).apply();
+                selectedAutoSubtitle = true;
                 break;
             }
         }
         clearSavedExternalSubtitle(currentVideoUri);
-        externalSubtitleConfiguration = null;
+        if (!selectedAutoSubtitle) {
+            getSubtitlePreferences().edit()
+                    .remove(getSubtitleKey(currentVideoUri) + "_selected_auto")
+                    .apply();
+            externalSubtitleConfiguration = null;
+        }
 
         player.setTrackSelectionParameters(
                 player.getTrackSelectionParameters().buildUpon()
@@ -701,6 +789,7 @@ public class PlayerActivity extends Activity {
                         .setLanguage("und")
                         .setLabel(getSubtitleDisplayName(subtitleUri))
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .setTimeOffsetUs(getSubtitleDelayMs(currentVideoUri) * 1000L)
                         .build();
 
         saveExternalSubtitle(currentVideoUri, subtitleUri, mimeType);
@@ -1085,6 +1174,7 @@ public class PlayerActivity extends Activity {
                                 .setLanguage("und")
                                 .setLabel("زیرنویس انتخاب‌شده")
                                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                                .setTimeOffsetUs(getSubtitleDelayMs(videoUri) * 1000L)
                                 .build()
                 );
             } catch (IOException | RuntimeException ignored) {
@@ -1112,6 +1202,7 @@ public class PlayerActivity extends Activity {
                             .setLanguage(candidate.language)
                             .setLabel(candidate.displayName)
                             .setSelectionFlags(makeDefault ? C.SELECTION_FLAG_DEFAULT : 0)
+                            .setTimeOffsetUs(getSubtitleDelayMs(videoUri) * 1000L)
                             .build()
             );
         }
@@ -1123,6 +1214,7 @@ public class PlayerActivity extends Activity {
 
         externalSubtitleConfiguration = configurations.isEmpty()
                 ? null : configurations.get(0);
+        updateSubtitleDelayText();
 
         if (configurations.isEmpty()) return MediaItem.fromUri(videoUri);
         return new MediaItem.Builder()
@@ -1733,6 +1825,7 @@ public class PlayerActivity extends Activity {
         );
 
         updateNavigationButtons();
+        updateSubtitleDelayText();
         updatePlayPauseButton();
         showControls();
     }
