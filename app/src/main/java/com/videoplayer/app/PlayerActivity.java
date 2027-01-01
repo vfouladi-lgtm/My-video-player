@@ -485,6 +485,23 @@ public class PlayerActivity extends Activity {
         updateSubtitleDelayText();
     }
 
+    /**
+     * Applies subtitle timing offset when the Media3 version provides this API.
+     * Reflection keeps this source compatible with Media3 versions where the
+     * SubtitleConfiguration.Builder method is not available at compile time.
+     */
+    private MediaItem.SubtitleConfiguration.Builder applySubtitleDelay(
+            MediaItem.SubtitleConfiguration.Builder builder, long offsetUs) {
+        try {
+            java.lang.reflect.Method method =
+                    builder.getClass().getMethod("setTimeOffsetUs", long.class);
+            method.invoke(builder, offsetUs);
+        } catch (ReflectiveOperationException ignored) {
+            // Media3 version does not expose subtitle offset; keep subtitle loading functional.
+        }
+        return builder;
+    }
+
     private long getSubtitleDelayMs(Uri videoUri) {
         if (videoUri == null) return 0L;
         return getSubtitlePreferences().getLong(
@@ -788,14 +805,15 @@ public class PlayerActivity extends Activity {
         long resumePosition = player.getCurrentPosition();
         boolean wasPlaying = player.getPlayWhenReady();
 
-        externalSubtitleConfiguration =
+        MediaItem.SubtitleConfiguration.Builder manualSubtitleBuilder =
                 new MediaItem.SubtitleConfiguration.Builder(subtitleUri)
                         .setMimeType(mimeType)
                         .setLanguage("und")
                         .setLabel(getSubtitleDisplayName(subtitleUri))
-                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                        .setTimeOffsetUs(getSubtitleDelayMs(currentVideoUri) * 1000L)
-                        .build();
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
+        externalSubtitleConfiguration =
+                applySubtitleDelay(manualSubtitleBuilder,
+                        getSubtitleDelayMs(currentVideoUri) * 1000L).build();
 
         saveExternalSubtitle(currentVideoUri, subtitleUri, mimeType);
         getSubtitlePreferences().edit()
@@ -1174,13 +1192,13 @@ public class PlayerActivity extends Activity {
                     }
                 }
                 configurations.add(
-                        new MediaItem.SubtitleConfiguration.Builder(manualUri)
-                                .setMimeType(savedMime)
-                                .setLanguage("und")
-                                .setLabel("زیرنویس انتخاب‌شده")
-                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                                .setTimeOffsetUs(getSubtitleDelayMs(videoUri) * 1000L)
-                                .build()
+                        applySubtitleDelay(
+                                new MediaItem.SubtitleConfiguration.Builder(manualUri)
+                                        .setMimeType(savedMime)
+                                        .setLanguage("und")
+                                        .setLabel("زیرنویس انتخاب‌شده")
+                                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT),
+                                getSubtitleDelayMs(videoUri) * 1000L).build()
                 );
             } catch (IOException | RuntimeException ignored) {
                 hasSavedManualSubtitle = false;
@@ -1202,13 +1220,13 @@ public class PlayerActivity extends Activity {
             boolean makeDefault = !hasSavedManualSubtitle &&
                     (selected || (!selectedFound && i == 0));
             configurations.add(
-                    new MediaItem.SubtitleConfiguration.Builder(candidate.uri)
-                            .setMimeType(candidate.mimeType)
-                            .setLanguage(candidate.language)
-                            .setLabel(candidate.displayName)
-                            .setSelectionFlags(makeDefault ? C.SELECTION_FLAG_DEFAULT : 0)
-                            .setTimeOffsetUs(getSubtitleDelayMs(videoUri) * 1000L)
-                            .build()
+                    applySubtitleDelay(
+                            new MediaItem.SubtitleConfiguration.Builder(candidate.uri)
+                                    .setMimeType(candidate.mimeType)
+                                    .setLanguage(candidate.language)
+                                    .setLabel(candidate.displayName)
+                                    .setSelectionFlags(makeDefault ? C.SELECTION_FLAG_DEFAULT : 0),
+                            getSubtitleDelayMs(videoUri) * 1000L).build()
             );
         }
 
